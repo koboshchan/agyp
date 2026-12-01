@@ -229,8 +229,11 @@ func (s *shim) forward(w http.ResponseWriter, r *http.Request, u *url.URL, a *au
 			http.Error(w, "body spool failed", 502)
 			return
 		}
-		os.Remove(body.Name())
-		defer body.Close()
+		bodyName := body.Name()
+		defer func() {
+			body.Close()
+			os.Remove(bodyName)
+		}()
 		n, copyErr := io.Copy(body, io.LimitReader(r.Body, maxRequestBodyBytes+1))
 		if n > maxRequestBodyBytes {
 			http.Error(w, "request body too large", 413)
