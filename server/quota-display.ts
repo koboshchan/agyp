@@ -2,13 +2,14 @@
 // provider eligibility, generation admission, or recorded usage accounting.
 import {Store,type Key} from './store.js';
 import {family} from './pool.js';
-export type DisplayQuota={fraction:number;capped:boolean;reset?:string;period?:string};
+export type DisplayQuota={fraction:number;capped:boolean;paused?:boolean;reset?:string;period?:string};
 export function displayQuota(store:Store,key:Key):DisplayQuota{
  const used=store.used(key),ratios:number[]=[];
  for(const [cap,spent] of [[key.allowance,used.total],[key.inputCap,used.input],[key.outputCap,used.output]] as const)
   if(cap!==null)ratios.push(cap<=0?0:Math.min(1,Math.max(0,(cap-spent)/cap)));
  const reset=store.keyReset(key);
- return {fraction:ratios.length?Math.min(...ratios):1,capped:ratios.length>0,period:key.period,...(reset===null?{}:{reset:new Date(reset).toISOString()})};
+ const paused=store.pausedKey(key);
+ return {...(paused?{paused:true}:{}),fraction:paused?0:ratios.length?Math.min(...ratios):1,capped:ratios.length>0,period:key.period,...(reset===null?{}:{reset:new Date(reset).toISOString()})};
 }
 const object=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
 // Keep provider identifiers and capability metadata, but not credentials/identity.
@@ -23,7 +24,7 @@ function groupFraction(name:string,q:DisplayQuota){
 }
 function weeklyBucket(b:Record<string,unknown>){return /weekly|week|wtu/i.test([b.window,b.bucketId,b.displayName,b.quotaDuration==='604800s'?'weekly':''].filter(v=>typeof v==='string').join(' '));}
 function bucketOwn(b:Record<string,unknown>,q:DisplayQuota){return q.period!=='5h'&&q.period!=='weekly'||(weeklyBucket(b)?q.period==='weekly':q.period==='5h');}
-function bucketFraction(b:Record<string,unknown>,q:DisplayQuota,fraction:number,eligible:boolean){return !q.capped?1:!eligible?0:bucketOwn(b,q)?fraction:1;}
+function bucketFraction(b:Record<string,unknown>,q:DisplayQuota,fraction:number,eligible:boolean){return q.paused?0:!q.capped?1:!eligible?0:bucketOwn(b,q)?fraction:1;}
 function bucketReset(b:Record<string,unknown>,q:DisplayQuota){return bucketOwn(b,q)?q.reset:undefined;}
 export function mapQuotaSummary(value:unknown,q:DisplayQuota){
  if(!object(value)||!Array.isArray(value.groups))throw new Error('Invalid quota summary');

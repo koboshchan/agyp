@@ -77,7 +77,22 @@ export class Store {
   const k=s?this.key(s.key_id):undefined;return s&&s.expires>Date.now()&&this.valid(k)?{key:k!,csrf:s.csrf as string,expires:s.expires as number}:undefined;
  }
  keyReset(k:Key,now=Date.now()){if(k.period!=='5h')return nextReset(k.period,now);const w=this.db.prepare('SELECT anchor FROM key_windows WHERE key_id=?').get(k.id) as {anchor:number|null}|undefined;return w?.anchor!=null&&now<w.anchor+18_000_000?w.anchor+18_000_000:null;}
- safeKey(k:Key){const {token,...safe}=k;return {...safe,used:this.used(k),resets:this.keyReset(k)};}
+ servicePaused(){return (this.db.prepare("SELECT value FROM settings WHERE id='limited_keys_paused'").get() as {value:string}|undefined)?.value==='true';}
+ setServicePaused(paused:boolean){
+  if(typeof paused!=='boolean')throw new TypeError('paused must be a boolean');
+  this.db.prepare("INSERT OR REPLACE INTO settings(id,value) VALUES('limited_keys_paused',?)").run(String(paused));
+ }
+ pausedKey(k:Key){return !k.admin&&(k.allowance!==null||k.inputCap!==null||k.outputCap!==null)&&this.servicePaused();}
+ exhausted(k:Key){const reset=this.keyReset(k);return Object.assign(new Error('Token allowance exhausted. Reset: '+(reset?new Date(reset).toISOString():'never')),{status:429});}
+ assertServiceAvailable(k:Key){if(this.pausedKey(k))throw this.exhausted(k);}
+ remainingFraction(k:Key){
+  if(this.pausedKey(k))return 0;
+  const used=this.used(k),fractions:number[]=[];
+  for(const [cap,spent]of [[k.allowance,used.total],[k.inputCap,used.input],[k.outputCap,used.output]] as const)
+   if(cap!==null)fractions.push(cap<=0?0:Math.max(0,Math.min(1,(cap-spent)/cap)));
+  return fractions.length?Math.min(...fractions):1;
+ }
+ safeKey(k:Key){const {token,...safe}=k;return {...safe,used:this.used(k),resets:this.keyReset(k),paused:this.pausedKey(k),remainingFraction:this.remainingFraction(k)};}
  keys(){return (this.db.prepare('SELECT * FROM keys ORDER BY created').all() as Key[]).map(k=>this.safeKey(k));}
  revoke(id:string){this.db.prepare('UPDATE keys SET revoked=1 WHERE id=? AND admin=0').run(id);this.db.prepare('DELETE FROM sessions WHERE key_id=?').run(id);}
  deleteKey(id:string){this.revoke(id);this.db.prepare("UPDATE keys SET name='Deleted key' WHERE id=? AND admin=0").run(id);}
@@ -97,6 +112,7 @@ export class Store {
   this.db.exec('BEGIN IMMEDIATE');try{
    const current=this.key(k.id);if(!this.valid(current))throw Object.assign(new Error('Key expired or revoked'),{status:401});
    const key=current!,now=Date.now();
+   this.assertServiceAvailable(key);
    if(admit&&key.period==='5h'){
     const w=this.db.prepare('SELECT anchor FROM key_windows WHERE key_id=?').get(key.id) as {anchor:number|null}|undefined;
     if(!w)this.db.prepare('INSERT INTO key_windows VALUES(?,?,?)').run(key.id,now,now);

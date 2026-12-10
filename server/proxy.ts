@@ -58,6 +58,7 @@ export class UsageReader {
  end(){const s=this.decoder.decode();if(this.sse)this.parser.feed(s);else{this.json+=s;try{this.observe(JSON.parse(this.json));}catch{}}}
 }
 export async function proxy(req:Request,res:Response,key:Key,store:Store,pool:Pool){
+ store.assertServiceAvailable(key);
  if(!allowedProxy(req.method,req.originalUrl))throw Object.assign(new Error('Upstream action not allowed'),{status:403});
  const generation=req.method==='POST'&&/:(?:streamGenerateContent|generateContent)$/.test(req.path);
  const raw=Buffer.isBuffer(req.body)?req.body:Buffer.alloc(0);let body:any={};

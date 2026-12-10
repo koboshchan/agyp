@@ -10,6 +10,7 @@ export function allowedBootstrap(method:string,path:string){return method==='POS
 export function createBootstrap(store:Store,pool:Pool){
  let inflight=0,window=Date.now(),total=0;const rates=new Map<string,number>();
  return async function bootstrap(req:Request,res:Response,key:Key){
+  store.assertServiceAvailable(key);
   if(!allowedBootstrap(req.method,req.originalUrl))throw Object.assign(new Error('Bootstrap endpoint forbidden'),{status:403});
   if(!store.valid(store.key(key.id)))throw Object.assign(new Error('Key expired or revoked'),{status:401});
   const raw=Buffer.isBuffer(req.body)?req.body:Buffer.alloc(0);

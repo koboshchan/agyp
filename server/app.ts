@@ -65,8 +65,12 @@ export function createApp(store:Store,config:Config){
  app.get('/oauth/callback',async(req,res)=>{await finishOAuth(z.string().parse(req.query.code),z.string().parse(req.query.state));res.redirect('/');});
  app.use('/api',sameOrigin,auth,json);
  const admin=(req:Request,res:Response,next:NextFunction)=>{if(!(res.locals.key as Key).admin){res.status(403).json({error:{message:'Administrator required'}});return;}next();};
- app.get('/api/me',(_req,res)=>res.json({key:store.safeKey(res.locals.key),csrf:res.locals.csrf,sessionExpires:res.locals.sessionExpires}));
+ app.get('/api/me',(_req,res)=>res.json({key:store.safeKey(res.locals.key),servicePaused:store.servicePaused(),csrf:res.locals.csrf,sessionExpires:res.locals.sessionExpires}));
  app.get('/api/stats',(_req,res)=>res.json(store.stats(res.locals.key.admin?undefined:res.locals.key.id)));
+ app.post('/api/service/pause',admin,(req,res)=>{
+  const {paused}=z.object({paused:z.boolean()}).strict().parse(req.body);
+  store.setServicePaused(paused);res.json({paused:store.servicePaused()});
+ });
  app.get('/api/keys',admin,(_req,res)=>res.json({keys:store.keys()}));
  app.post('/api/keys',admin,(req,res)=>{const k=store.createKey(keySchema.parse(req.body));res.status(201).json({token:k.token,key:store.safeKey(k.key)});});
  app.post('/api/keys/:id/revoke',admin,(req,res)=>{store.revoke(String(req.params.id));res.json({ok:true});});
