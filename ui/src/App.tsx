@@ -124,8 +124,9 @@ export default function App(){
   {id:'caps',header:'Input / output cap',size:150,accessorFn:(k:Any)=>(k.inputCap==null?'∞':full(k.inputCap))+' / '+(k.outputCap==null?'∞':full(k.outputCap))},
   {id:'period',header:'Period',size:90,accessorFn:(k:Any)=>k.period||'never'},
   {id:'used',header:'Used',size:100,accessorFn:(k:Any)=>full(k.used?.total)},
+  {id:'remaining',header:'Remaining',size:110,accessorFn:(k:Any)=>Math.round((k.remainingFraction??1)*100)+'%'},
   {id:'expires',header:'Expires',size:160,accessorFn:(k:Any)=>when(k.expires)},
-  {id:'status',header:'Status',size:100,cell:({row}:Any)=>{const k=row.original;const s=k.revoked?'Revoked':k.expires&&k.expires<Date.now()?'Expired':'Active';return <Badge variant={s==='Active'?'success-light':'destructive-light'}>{s}</Badge>}},
+  {id:'status',header:'Status',size:100,cell:({row}:Any)=>{const k=row.original;const s=k.paused?'Paused':k.revoked?'Revoked':k.expires&&k.expires<Date.now()?'Expired':'Active';return <Badge variant={s==='Active'?'success-light':'destructive-light'}>{s}</Badge>}},
   {id:'actions',header:()=><span className="sr-only">Actions</span>,size:240,cell:({row}:Any)=>{const k=row.original;const n=k.name||k.id;return <div className="flex gap-1"><Button variant="ghost" size="sm" aria-label={'Usage for '+n} onClick={()=>setUsageKey(k)}>Usage</Button>
    {!k.revoked&&<Button variant="ghost" size="sm" className="text-destructive" aria-label={'Revoke '+n} onClick={()=>ask('Revoke “'+n+'”?','It will no longer authenticate.','Revoke',async()=>{await api('/api/keys/'+encodeURIComponent(k.id)+'/revoke',{method:'POST',body:{}});await load();})}>Revoke</Button>}
    <Button variant="ghost" size="sm" className="text-destructive" aria-label={'Delete '+n} onClick={()=>ask('Delete “'+n+'”?','This permanently deletes the key and cannot be undone.','Delete',async()=>{await api('/api/keys/'+encodeURIComponent(k.id),{method:'DELETE'});await load();})}>Delete</Button></div>}},
@@ -182,6 +183,12 @@ const addAccount=()=>act(async()=>{
       <Button id="mobile-logout" variant="ghost" size="sm" onClick={logout} className="md:hidden" aria-label="Lock dashboard"><Lock className="size-4"/></Button>
      </div>
     </div>
+    {admin&&<div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
+     <p role="status" className="text-sm text-muted-foreground">{me.servicePaused?'Limited keys paused. Unlimited keys stay available.':'Pause limited keys without changing their usage or reset windows.'}</p>
+     <Button id="pause-service" variant={me.servicePaused?'default':'outline'} disabled={busy||loading} onClick={()=>ask(me.servicePaused?'Resume limited keys?':'Pause service for limited keys?',me.servicePaused?'Limited keys will use their actual remaining quota.':'New upstream requests will return quota exhausted. Requests already admitted will finish. Unlimited keys and admin access stay available.',me.servicePaused?'Resume service':'Pause service',async()=>{await api('/api/service/pause',{method:'POST',body:{paused:!me.servicePaused}});await load();})}>
+      {me.servicePaused?<Play className="size-4"/>:<Pause className="size-4"/>}{me.servicePaused?'Resume service':'Pause service'}
+     </Button>
+    </div>}
    </header>
    <main className="mx-auto max-w-6xl space-y-6 px-4 py-8 sm:px-6">
     <div><h1 id="page-title" className="text-3xl sm:text-4xl">{TITLES[view]}</h1>
@@ -200,9 +207,9 @@ const addAccount=()=>act(async()=>{
          <Bar dataKey="fresh" stackId="a" fill="var(--color-fresh)" isAnimationActive={false}/><Bar dataKey="cached" stackId="a" fill="var(--color-cached)" isAnimationActive={false}/><Bar dataKey="output" stackId="a" fill="var(--color-output)" radius={[4,4,0,0]} isAnimationActive={false}/></BarChart></ChartContainer>
         :<p className="py-16 text-center text-sm text-muted-foreground">Activity appears after your first request.</p>}</div></CardContent></Card>
       <Card className="rounded-2xl"><CardHeader><CardTitle>Allowance</CardTitle></CardHeader><CardContent id="allowance">
-       <div className="text-3xl font-semibold tracking-tight">{key.allowance==null?'Unlimited':num(Math.max(0,key.allowance-used))}</div>
-       <p className="mb-3 text-sm text-muted-foreground">{key.allowance==null?'No total token ceiling.':'tokens remaining'}</p>
-       <Meter used={used} cap={key.allowance}/>
+       <div className="text-3xl font-semibold tracking-tight">{key.paused?'0%':key.allowance==null?'Unlimited':num(Math.max(0,key.allowance-used))}</div>
+       <p className="mb-3 text-sm text-muted-foreground">{key.paused?'Service paused for limited keys.':key.allowance==null?'No total token ceiling.':'tokens remaining'}</p>
+       <Meter used={key.paused?(key.allowance??1):used} cap={key.paused?(key.allowance??1):key.allowance}/>
        <div className="mt-3 divide-y"><Row k="Used" v={full(used)+(key.allowance==null?'':' / '+full(key.allowance))}/>
         <Row k="Input cap" v={key.inputCap==null?'Unlimited':full(key.used?.input)+' / '+full(key.inputCap)}/>
         <Row k="Output cap" v={key.outputCap==null?'Unlimited':full(key.used?.output)+' / '+full(key.outputCap)}/>
