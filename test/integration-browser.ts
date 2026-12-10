@@ -67,6 +67,11 @@ try {
 
   await page.locator('[data-view=accounts]:visible').first().click();
   const table=page.locator('.account-table');await expect(table.locator('tbody tr')).toHaveCount(8);
+  await expect(table.locator('thead th')).toHaveText(['Account','Status','Gemini','Claude & GPT','Actions']);
+  await expect(table.locator('tbody tr').first().locator(':scope > th, :scope > td')).toHaveCount(5);
+  await expect(table.getByRole('columnheader',{name:'Argon',exact:true})).toHaveCount(0);
+  await expect(table.getByText('Argon · weekly',{exact:false})).toHaveCount(0);
+  assert.ok(store.accounts()[0].buckets.some(b=>b.family==='argon'),'hidden quota remains stored');
   await expect(table.locator('.quota-high').first()).toBeVisible();
   await expect(table.getByText('Not available').first()).toBeAttached();
   assert.equal(await table.getByText('Verify',{exact:true}).count(),0,'do not invent verification state');

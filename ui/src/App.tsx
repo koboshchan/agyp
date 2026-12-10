@@ -3,7 +3,7 @@ import {useTable,type ColumnDef} from '@tanstack/react-table';
 import {Bar,BarChart,CartesianGrid,XAxis,YAxis} from 'recharts';
 import {Activity,KeyRound,Lock,Plus,RefreshCw,Server,Pause,Play,Trash2} from 'lucide-react';
 import {api,signIn,setCsrf,setUnauthorizedHandler} from '@/lib/api';
-import {accountFamilies,quotaWindow,quotaLevel,relativeReset,type QuotaBucket} from '@/lib/accounts';
+import {accountFamilies,accountQuotaColumns,quotaWindow,quotaLevel,relativeReset,type QuotaBucket} from '@/lib/accounts';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Label} from '@/components/ui/label';
@@ -224,7 +224,7 @@ const addAccount=()=>act(async()=>{
      <div id="accounts" className="account-table-shell">
       {!accounts.length?<p className="py-16 text-center text-sm text-muted-foreground">No connected accounts yet. Connect Google to get started.</p>:<div className="account-table-scroll" role="region" aria-label="Connected accounts, scroll horizontally for quotas and actions" tabIndex={0}>
        <table className="account-table"><caption className="sr-only">Connected accounts, remaining quotas and sharing controls</caption><thead><tr>
-        <th scope="col" className="account-identity">Account</th><th scope="col">Status</th>{accountFamilies.map(([f,label])=><th key={f} scope="col">{label}</th>)}<th scope="col" className="account-actions-heading">Actions</th>
+        <th scope="col" className="account-identity">Account</th><th scope="col">Status</th>{accountQuotaColumns.map(([f,label])=><th key={f} scope="col">{label}</th>)}<th scope="col" className="account-actions-heading">Actions</th>
        </tr></thead><tbody>{accounts.map(a=>{
         const selected=Object.entries(active).filter(([,id])=>id===a.id).map(([f])=>accountFamilies.find(([id])=>id===f)?.[1]||f);
         const paused=a.status==='disabled',nm=a.email||a.id;
@@ -237,7 +237,7 @@ const addAccount=()=>act(async()=>{
           {(extra.length>0||Object.keys(a.cooldowns||{}).length>0||Object.keys(a.denied||{}).length>0)&&<details className="account-details"><summary>Details</summary>{extra.map((b:Any,i:number)=><div key={i}>{b.label||b.family}: {b.disabled?'Disabled':typeof b.remaining==='number'?Math.round(b.remaining*100)+'% remaining':'Unknown'} · {relativeReset(b.reset)}</div>)}{Object.keys(a.cooldowns||{}).length>0&&<div>Cooldowns: {JSON.stringify(a.cooldowns)}</div>}{Object.keys(a.denied||{}).length>0&&<div>Unavailable: {JSON.stringify(a.denied)}</div>}</details>}
          </th>
          <td><Badge variant={a.blocked||(!paused&&a.status!=='ready')?'destructive-light':paused?'secondary':'success-light'}>{status}</Badge></td>
-         {accountFamilies.map(([f])=><td key={f} className={paused?'account-paused':undefined}><QuotaCell buckets={(a.buckets||[]).filter((b:Any)=>b.family===f)}/></td>)}
+         {accountQuotaColumns.map(([f])=><td key={f} className={paused?'account-paused':undefined}><QuotaCell buckets={(a.buckets||[]).filter((b:Any)=>b.family===f)}/></td>)}
          <td><div className="account-actions">
           <Button variant="ghost" size="icon" title="Refresh quotas" aria-label="Refresh quotas" disabled={busy} onClick={()=>act(async()=>{await api('/api/accounts/'+encodeURIComponent(a.id)+'/refresh',{method:'POST',body:{}});await load();})}><RefreshCw className="size-4"/></Button>
           <Button variant="ghost" size="icon" title={paused?'Enable sharing':'Pause sharing'} aria-label={paused?'Enable sharing':'Pause sharing'} disabled={busy} onClick={()=>act(async()=>{await api('/api/accounts/'+encodeURIComponent(a.id)+'/toggle',{method:'POST',body:{}});await load();})}>{paused?<Play className="size-4"/>:<Pause className="size-4"/>}</Button>

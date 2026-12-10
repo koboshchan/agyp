@@ -1,5 +1,7 @@
 export type QuotaBucket={family:string;label?:string;remaining?:number;reset?:number;disabled?:boolean};
 export const accountFamilies=[['gemini','Gemini'],['claude','Claude & GPT'],['argon','Argon']] as const;
+// Keep all family metadata for account details; only these families get quota columns.
+export const accountQuotaColumns=accountFamilies.filter(([family])=>family!=='argon');
 export function quotaWindow(label=''){
  if(/\b(weekly|week)\b/i.test(label))return 'Week';
  if(/\b5\s*h\b|five[ -]?hour/i.test(label))return '5h';
