@@ -49,6 +49,10 @@ function QuotaCell({buckets}:{buckets:QuotaBucket[]}){
  })}</div>;
 }
 
+function PoolInput({id,value,label,list,disabled,onSave}:{id:string;value:string|null;label:string;list:string;disabled?:boolean;onSave:(v:string|null)=>void}){
+ const commit=(el:HTMLInputElement)=>{const v=el.value.trim();if((v||null)!==(value||null)&&(v===''||v.toLowerCase()!=='default'))onSave(v===''?null:v);else el.value=value||'';};
+ return <Input key={value||''} id={id} list={list} defaultValue={value||''} disabled={disabled} maxLength={32} aria-label={label} placeholder="default" className="h-8 w-28 text-xs" onBlur={e=>commit(e.currentTarget)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();commit(e.currentTarget);}}}/>;
+}
 export default function App(){
  const [me,setMe]=useState<Any>(null);
  const [stats,setStats]=useState<Any>({});
@@ -120,6 +124,7 @@ export default function App(){
  ] as Any,[admin]);
  const keyCols=useMemo<ColumnDef<DataGridFeatures,Any>[]>(()=>[
   {id:'name',header:'Name',size:180,accessorFn:(k:Any)=>k.name||k.id},
+  {id:'pool',header:'Pool',size:140,cell:({row}:Any)=>{const k=row.original;return k.admin||k.revoked?<span className="text-muted-foreground">{k.admin?'n/a':k.pool||'default'}</span>:<PoolInput id={'key-pool-'+k.id} value={k.pool||null} label={'Pool for '+(k.name||k.id)} list="pool-tags" onSave={v=>act(async()=>{await api('/api/keys/'+encodeURIComponent(k.id)+'/pool',{method:'PUT',body:{pool:v}});await load();})}/>;}},
   {id:'allowance',header:'Allowance',size:110,accessorFn:(k:Any)=>k.allowance==null?'Unlimited':full(k.allowance)},
   {id:'caps',header:'Input / output cap',size:150,accessorFn:(k:Any)=>(k.inputCap==null?'∞':full(k.inputCap))+' / '+(k.outputCap==null?'∞':full(k.outputCap))},
   {id:'period',header:'Period',size:90,accessorFn:(k:Any)=>k.period||'never'},
@@ -133,7 +138,7 @@ export default function App(){
  ] as Any,[load]);// eslint-disable-line
 
  const submitKey=(e:FormEvent<HTMLFormElement>)=>{e.preventDefault();const f=e.currentTarget,g=(n:string)=>(f.elements.namedItem(n) as HTMLInputElement).value;const o=(n:string)=>g(n)===''?null:Number(g(n));
-  act(async()=>{const ep=gen.current;const r=await api('/api/keys',{method:'POST',body:{name:g('name').trim(),allowance:o('allowance'),inputCap:o('inputCap'),outputCap:o('outputCap'),period:g('period'),expires:g('expires')?new Date(g('expires')).getTime():null}});
+  act(async()=>{const ep=gen.current;const r=await api('/api/keys',{method:'POST',body:{name:g('name').trim(),allowance:o('allowance'),inputCap:o('inputCap'),outputCap:o('outputCap'),period:g('period'),pool:g('pool').trim()===''?null:g('pool').trim(),expires:g('expires')?new Date(g('expires')).getTime():null}});
    if(ep!==gen.current){f.reset();return;}
    f.reset();setKeyOpen(false);if(secretRef.current)secretRef.current.value=r.token;setSecretOpen(true);await load();});};
  const closeSecret=(o:boolean)=>{setSecretOpen(o);if(!o&&secretRef.current)secretRef.current.value='';};
@@ -221,6 +226,7 @@ const addAccount=()=>act(async()=>{
     {admin&&<section id="accounts-view" hidden={view!=='accounts'} className="space-y-4">
      <div className="flex items-center justify-between gap-3"><p className="text-muted-foreground">Connected accounts and their capacity.</p><Button id="add-account" onClick={addAccount} disabled={busy} className="rounded-full"><Plus className="size-4"/>Connect Google</Button></div>
      <p className="text-xs text-muted-foreground lg:hidden">Scroll sideways for quotas and account actions.</p>
+     <datalist id="pool-tags">{[...new Set([...accounts.map((x:Any)=>x.pool),...keys.map((x:Any)=>x.pool)].filter(Boolean))].map((t:Any)=><option key={t} value={t}/>)}</datalist>
      <div id="accounts" className="account-table-shell">
       {!accounts.length?<p className="py-16 text-center text-sm text-muted-foreground">No connected accounts yet. Connect Google to get started.</p>:<div className="account-table-scroll" role="region" aria-label="Connected accounts, scroll horizontally for quotas and actions" tabIndex={0}>
        <table className="account-table"><caption className="sr-only">Connected accounts, remaining quotas and sharing controls</caption><thead><tr>
@@ -233,6 +239,7 @@ const addAccount=()=>act(async()=>{
         return <tr key={a.id}>
          <th scope="row" className="account-identity"><div className="account-name" title={nm}><span className="account-avatar" aria-hidden="true">{nm[0]?.toUpperCase()}</span><span className="account-email">{nm}</span></div>
           <div className="account-meta" title={when(a.updated)}>Updated {a.updated?new Date(a.updated).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):'unknown'}</div>
+          <div className="account-meta flex items-center gap-2"><span>Pool</span><PoolInput id={'account-pool-'+a.id} value={a.pool||null} label={'Pool for '+nm} list="pool-tags" disabled={busy} onSave={v=>act(async()=>{await api('/api/accounts/'+encodeURIComponent(a.id)+'/pool',{method:'PUT',body:{pool:v}});await load();})}/></div>
           {(a.shared||selected.length>0)&&<div className="account-meta">{[a.shared?'Shared Gemini pool':'',selected.length?'Active for '+selected.join(', '):''].filter(Boolean).join(' · ')}</div>}
           {(extra.length>0||Object.keys(a.cooldowns||{}).length>0||Object.keys(a.denied||{}).length>0)&&<details className="account-details"><summary>Details</summary>{extra.map((b:Any,i:number)=><div key={i}>{b.label||b.family}: {b.disabled?'Disabled':typeof b.remaining==='number'?Math.round(b.remaining*100)+'% remaining':'Unknown'} · {relativeReset(b.reset)}</div>)}{Object.keys(a.cooldowns||{}).length>0&&<div>Cooldowns: {JSON.stringify(a.cooldowns)}</div>}{Object.keys(a.denied||{}).length>0&&<div>Unavailable: {JSON.stringify(a.denied)}</div>}</details>}
          </th>
@@ -269,6 +276,7 @@ const addAccount=()=>act(async()=>{
    <form id="key-form" onSubmit={submitKey} className="grid gap-4">
     <DialogHeader><DialogTitle>Create access key</DialogTitle><DialogDescription>Give it a name and just the room it needs.</DialogDescription></DialogHeader>
     <div className="grid gap-1.5"><Label htmlFor="key-name">Name</Label><Input id="key-name" name="name" required maxLength={100} placeholder="My workstation" className="h-10"/></div>
+    <div className="grid gap-1.5"><Label htmlFor="key-pool">Pool (optional)</Label><Input id="key-pool" name="pool" list="pool-tags" maxLength={32} placeholder="default" className="h-10"/><p className="text-xs text-muted-foreground">Only accounts with the same pool tag serve this key. Leave blank for untagged accounts.</p></div>
     <div className="grid grid-cols-2 gap-3">
      <div className="grid gap-1.5"><Label htmlFor="key-allowance">Total allowance</Label><Input id="key-allowance" name="allowance" type="number" min={0} step={1} placeholder="Unlimited" className="h-10"/></div>
      <div className="grid gap-1.5"><Label htmlFor="key-period">Resets</Label><select id="key-period" name="period" defaultValue="never" className="h-10 rounded-lg border border-input bg-transparent px-2.5 text-sm"><option value="never">Never</option><option value="5h">5 hours · starts on first request</option><option value="weekly">Weekly</option></select></div>
