@@ -107,6 +107,18 @@ The Node.js/Express server stores data in SQLite; the React UI is built separate
 
 Compose persists state in `agyp_data`. For a consistent backup, stop the service and back up the whole volume, including `seal.key`; the database alone cannot restore encrypted credentials.
 
+<a id="account-pools"></a>
+**Account pools**
+
+Connected Google accounts and access keys can each carry one optional pool tag, so separate groups of keys never share accounts. Tags are trimmed and lowercased, 1 to 32 characters of `a-z`, `0-9`, `.`, `_` and `-`, starting with a letter or digit. `default` is reserved. A missing tag means the untagged pool.
+
+- An untagged key only uses untagged accounts. A tagged key only uses accounts with the exact same tag.
+- There is no fallback. If the key's pool has no eligible account, the request fails (503) without contacting Google, including bootstrap, model discovery and WebSocket requests.
+- Retries, cooldowns, quota, pause and model fallback all stay inside the pool. The active-account preference is kept per pool.
+- Scope is rechecked right before every upstream send, including after an OAuth refresh wait. Retagging or revoking a key stops the request with 401. An account retagged or removed meanwhile is skipped, never used.
+- A malformed stored tag (wrong type or invalid text) matches no pool at all. It is never treated as untagged.
+- Existing data migrates additively and stays untagged. Admins set tags in the dashboard (pool field on each account and key row, and when creating a key) or with `PUT /api/accounts/:id/pool` and `PUT /api/keys/:id/pool` using `{"pool":"team"}` or `{"pool":null}`, plus an optional `pool` on `POST /api/keys`. Writes need an admin key and the CSRF token.
+
 <a id="development"></a>
 **Development**
 
@@ -118,6 +130,7 @@ npm run build
 npm run build:web
 npm test
 npm run test:browser
+npm run test:pools-browser
 npm run test:integration
 npm run test:cli
 (cd cli && go test -race ./... && go vet ./...)

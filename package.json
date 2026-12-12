@@ -12,6 +12,7 @@
     "dev": "tsx server/main.ts",
     "test": "tsx --test test/*.test.ts",
     "test:browser": "tsx test/browser.ts",
+    "test:pools-browser": "tsx test/pools-browser.ts",
     "check": "tsc --noEmit",
     "test:integration": "tsx test/integration-browser.ts",
     "test:cli": "tsx test/cli-e2e.ts",
