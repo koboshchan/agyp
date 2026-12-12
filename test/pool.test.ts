@@ -11,10 +11,10 @@ test('family model and authoritative quota normalize all windows',()=>{assert.eq
 test('per family cooldown, weekly depletion, ultra and exact model',()=>{
  const dir=mkdtempSync(join(tmpdir(),'agyp-')),s=new Store(dir),p=new Pool(s,'http://localhost','','');try{
  s.putAccount(a('a'));s.putAccount(a('b'));
- assert.equal(p.select('gemini-4-argon-trial')?.id,'a');assert.equal(p.select('gemini-4-argon'),undefined);
- p.failed('a','gemini-4-argon-trial',429,'');assert.equal(p.select('gemini-4-argon-trial')?.id,'b');assert.equal(p.select('gemini-4-carbon'),undefined);assert(p.eligible(s.accounts().find(a=>a.id==='a')!,'claude'));
- const shared=a('u',{shared:true});shared.buckets=shared.buckets.filter(x=>x.family!=='argon');s.putAccount(shared);assert.equal(p.select('gemini-4-carbon')?.id,'u');
- shared.buckets.push({family:'gemini',label:'weekly',remaining:0,reset:Date.now()+1e6});s.putAccount(shared);assert.equal(p.select('gemini-4-carbon'),undefined);
+ assert.equal(p.select('gemini-4-argon-trial',new Set(),null)?.id,'a');assert.equal(p.select('gemini-4-argon',new Set(),null),undefined);
+ p.failed('a','gemini-4-argon-trial',429,'');assert.equal(p.select('gemini-4-argon-trial',new Set(),null)?.id,'b');assert.equal(p.select('gemini-4-carbon',new Set(),null),undefined);assert(p.eligible(s.accounts().find(a=>a.id==='a')!,'claude'));
+ const shared=a('u',{shared:true});shared.buckets=shared.buckets.filter(x=>x.family!=='argon');s.putAccount(shared);assert.equal(p.select('gemini-4-carbon',new Set(),null)?.id,'u');
+ shared.buckets.push({family:'gemini',label:'weekly',remaining:0,reset:Date.now()+1e6});s.putAccount(shared);assert.equal(p.select('gemini-4-carbon',new Set(),null),undefined);
  assert.equal(extractModel('/v1internal:generateContent',{model:'gemini-4-argon-trial'}),'gemini-4-argon-trial');
  assert.throws(()=>extractModel('/v1/models/modelA:generateContent',{model:'modelB'}),/Conflicting/);
  }finally{s.close();rmSync(dir,{recursive:true,force:true});}

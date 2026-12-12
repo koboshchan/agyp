@@ -22,9 +22,9 @@ test('quota routing follows Go family windows, including model-labeled and share
  assert.deepEqual(buckets[0].models,['gemini-flash']);
  s.putAccount({id:'x',email:'x',refresh_token:'x',access_token:'x',token_expiry:Date.now()+1e6,status:'ready',shared:false,blocked:false,buckets,cooldowns:{},denied:{},updated:Date.now()});
  // The switcher evaluates every window in the provider family, not a per-model entitlement.
- assert(!p.select('gemini-flash'));assert(!p.select('gemini-pro'));
- const healthy=s.accounts()[0];healthy.buckets[1].remaining=1;s.putAccount(healthy);assert(p.select('gemini-flash'));
- const a=s.accounts()[0];a.buckets.push({family:'gemini',label:'Shared weekly',remaining:0,reset:Date.now()+1e6});s.putAccount(a);assert(!p.select('gemini-flash'));
+ assert(!p.select('gemini-flash',new Set(),null));assert(!p.select('gemini-pro',new Set(),null));
+ const healthy=s.accounts()[0];healthy.buckets[1].remaining=1;s.putAccount(healthy);assert(p.select('gemini-flash',new Set(),null));
+ const a=s.accounts()[0];a.buckets.push({family:'gemini',label:'Shared weekly',remaining:0,reset:Date.now()+1e6});s.putAccount(a);assert(!p.select('gemini-flash',new Set(),null));
  for(const file of ['agyp.sqlite','agyp.sqlite-wal','agyp.sqlite-shm'])assert.equal(statSync(join(dir,file)).mode&0o777,0o600);
  }finally{s.close();rmSync(dir,{recursive:true,force:true});}
 });

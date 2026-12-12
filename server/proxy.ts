@@ -101,17 +101,23 @@ export async function proxy(req:Request,res:Response,key:Key,store:Store,pool:Po
  const disconnect=()=>{if(!res.writableEnded)abort.abort();};res.on('close',disconnect);
  try{
   const tried=new Set<string>();let lastStatus=503,attempts=0;
-  const maxAttempts=Math.min(50,pool.inPool(poolOf(key)).length*2+1);
+  const keyPool=poolOf(key);
+  if(keyPool===undefined)throw Object.assign(new Error('Key pool tag is invalid'),{status:403,scope:true});
+  const maxAttempts=Math.min(50,pool.inPool(keyPool).length*2+1);
+  // Checked immediately before every upstream send (first send, forced-refresh resend, signature-repair resend).
+  // Key revoke/retag aborts the request. An account that was retagged or removed while awaiting its token is skipped.
+  const keyInScope=()=>{const c=store.key(key.id);if(!store.valid(c)||poolOf(c)!==keyPool)throw Object.assign(new Error('Key expired, revoked or moved pools'),{status:401,scope:true});};
+  const accountInScope=(id:string)=>{const a=store.accounts().find(x=>x.id===id);return !!a&&poolOf(a)===keyPool;};
   while(attempts++<maxAttempts){
    // Re-read the key each attempt: a pool re-tag or revoke mid-request must never route into the old pool.
-   const current=store.key(key.id);if(!store.valid(current)||poolOf(current)!==poolOf(key))throw Object.assign(new Error('Key expired or revoked'),{status:401});
-   const route=pool.route(model,tried,poolOf(key));if(!route)break;
+   keyInScope();
+   const route=pool.route(model,tried,keyPool);if(!route)break;
    const {account,model:routedModel}=route;tried.add(account.id);
    let requestRaw=routedModel===model?raw:rewriteModel(raw,routedModel);
    const requestPath=routedModel===model?req.originalUrl:rewriteURLModel(req.originalUrl,routedModel);
    let token:string;try{token=await abortable(pool.access(account.id),abort.signal);}catch{continue;}
    if(abort.signal.aborted)throw new Error('Request canceled');
-   if(!store.valid(store.key(key.id)))throw Object.assign(new Error('Key expired or revoked'),{status:401});
+   keyInScope();
    const headers=new Headers();const connection=(req.headers.connection??'').split(',').map(h=>h.trim().toLowerCase());
    for(const [name,val] of Object.entries(req.headers))if(!strip.has(name)&&!connection.includes(name)&&!name.startsWith('x-forwarded-')&&val!==undefined)headers.set(name,Array.isArray(val)?val.join(', '):val);
    headers.set('authorization','Bearer '+token);headers.set('accept-encoding','identity');
@@ -119,20 +125,21 @@ export async function proxy(req:Request,res:Response,key:Key,store:Store,pool:Po
    const parsedPath=new URL(requestPath,'http://agyp.invalid');
    if(parsedPath.origin!=='http://agyp.invalid')throw new Error('Invalid upstream path');
    url.pathname=parsedPath.pathname;url.search=parsedPath.search;
-   const send=()=>{
+   const send=async():Promise<globalThis.Response|undefined>=>{
+    keyInScope();if(!accountInScope(account.id))return undefined;
     return fetch(url,{method:req.method,headers,body:['GET','HEAD'].includes(req.method)?undefined:new Uint8Array(requestRaw),redirect:'error',signal:abort.signal});
    };
-   let upstream=await send();
+   let upstream=await send();if(!upstream)continue;
    if(upstream.status===401){
     await readBounded(upstream,1_048_576);
-    try{token=await abortable(pool.access(account.id,true),abort.signal);headers.set('authorization','Bearer '+token);upstream=await send();}
-    catch{lastStatus=401;continue;}
+    try{token=await abortable(pool.access(account.id,true),abort.signal);headers.set('authorization','Bearer '+token);const again=await send();if(!again)continue;upstream=again;}
+    catch(e:any){if(e?.scope)throw e;lastStatus=401;continue;}
    }
    if([400,404].includes(upstream.status)){
     const text=(await readBounded(upstream,1_048_576)).toString();
     if(signatureError(text)&&family(routedModel)==='gemini'){
      const repaired=repairSignatures(requestRaw);
-     if(!repaired.equals(requestRaw)){requestRaw=repaired;upstream=await send();}
+     if(!repaired.equals(requestRaw)){requestRaw=repaired;const again=await send();if(!again)continue;upstream=again;}
      else{pool.failed(account.id,routedModel,429,text);lastStatus=upstream.status;continue;}
     }else if(pool.failed(account.id,routedModel,upstream.status,text)){lastStatus=upstream.status;continue;}
     else{status=upstream.status;res.status(status).json({error:{message:'Upstream request rejected',code:status}});final={input:0,output:0,cached:0,total:0};return;}
@@ -179,7 +186,7 @@ export async function proxy(req:Request,res:Response,key:Key,store:Store,pool:Po
   // Do not forward Google error strings that may contain account details.
   res.status(status).json({error:{code:status,message:tried.size?'No eligible account remains for the exact requested model':'No eligible account for the exact requested model'}});
   final={input:0,output:0,cached:0,total:0};
- }catch(e){if(!started&&!abort.signal.aborted){res.status(502).json({error:{message:'Upstream connection failed'}});}else if(!res.writableEnded)res.destroy();}
+ }catch(e:any){if(e?.scope&&!started&&!abort.signal.aborted){status=e.status;res.status(e.status).json({error:{message:e.status===401?'Key expired or revoked':'Key pool unavailable'}});}else if(!started&&!abort.signal.aborted){res.status(502).json({error:{message:'Upstream connection failed'}});}else if(!res.writableEnded)res.destroy();}
  finally{clearTimeout(timer);res.off('close',disconnect);
   // Only reported Google usage is chargeable. Missing metadata is not an estimate.
   store.finish(reservation,final??{input:0,output:0,cached:0,total:0},status);

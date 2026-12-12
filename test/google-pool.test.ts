@@ -78,17 +78,17 @@ test('Argon trial prefers Ultra and promotes, Pro weekly fallback requires posit
  const x=setup();try{
   x.store.putAccount(account('pro',{buckets:pro()}));
   x.store.putAccount(account('ultra',{shared:true,buckets:gemini()}));
-  assert.equal(x.pool.route('models/GEMINI-4-ARGON-TRIAL')?.account.id,'ultra');
-  assert.equal(x.pool.route('models/GEMINI-4-ARGON-TRIAL')?.model,'gemini-4-argon-low');
-  assert.equal(x.pool.route('gemini-4-argon-high')?.account.id,'ultra');
-  assert.equal(x.pool.route('gemini-4-argon-high',new Set(['ultra'])),undefined,'excluding eligible Ultra alone must not grant trial fallback');
+  assert.equal(x.pool.route('models/GEMINI-4-ARGON-TRIAL',new Set(),null)?.account.id,'ultra');
+  assert.equal(x.pool.route('models/GEMINI-4-ARGON-TRIAL',new Set(),null)?.model,'gemini-4-argon-low');
+  assert.equal(x.pool.route('gemini-4-argon-high',new Set(),null)?.account.id,'ultra');
+  assert.equal(x.pool.route('gemini-4-argon-high',new Set(['ultra']),null),undefined,'excluding eligible Ultra alone must not grant trial fallback');
   x.pool.failed('ultra','gemini-4-argon-low',429,'');
-  const route=x.pool.route('gemini-4-argon-high');assert.equal(route?.account.id,'pro');assert.equal(route?.model,'gemini-4-argon-trial');
-  assert.equal(x.pool.route('carbon'),undefined);
-  assert.equal(x.pool.route('gemini-4-argon-trial')?.model,'gemini-4-argon-trial','promotion must not stick to Pro');
+  const route=x.pool.route('gemini-4-argon-high',new Set(),null);assert.equal(route?.account.id,'pro');assert.equal(route?.model,'gemini-4-argon-trial');
+  assert.equal(x.pool.route('carbon',new Set(),null),undefined);
+  assert.equal(x.pool.route('gemini-4-argon-trial',new Set(),null)?.model,'gemini-4-argon-trial','promotion must not stick to Pro');
   const p=x.store.accounts().find(a=>a.id==='pro')!;p.buckets[0].bucketId='other-argon';x.store.putAccount(p);
-  assert.equal(x.pool.route('gemini-4-argon-high'),undefined);
-  p.buckets=pro();p.buckets[0].remaining=0;x.store.putAccount(p);assert.equal(x.pool.route('gemini-4-argon-high'),undefined);
+  assert.equal(x.pool.route('gemini-4-argon-high',new Set(),null),undefined);
+  p.buckets=pro();p.buckets[0].remaining=0;x.store.putAccount(p);assert.equal(x.pool.route('gemini-4-argon-high',new Set(),null),undefined);
  }finally{x.close();}
 });
 test('all family windows govern routing, unknown legacy quota is not Ultra proof',()=>{
@@ -122,7 +122,7 @@ test('verification persists independent of status and safe output strips tokens 
   const a=x.store.accounts()[0];assert.equal(a.status,'disabled');assert.equal(a.verification?.url,'');
   const safe=x.pool.safe()[0];assert.equal(safe.verification?.url,'');assert(!('refresh_token' in safe));assert(!('access_token' in safe));
   x.store.putAccount({...a,status:'ready',verification:{url:'javascript:alert(1)',observedAt:1}});
-  assert(!x.pool.select('gemini-flash'));assert.equal(x.pool.safe()[0].verification?.url,'');
+  assert(!x.pool.select('gemini-flash',new Set(),null));assert.equal(x.pool.safe()[0].verification?.url,'');
  }finally{x.close();}
 });
 test('direct poll forces one 401 refresh, uses hub runtime UA and 404 legacy fallback',async()=>{

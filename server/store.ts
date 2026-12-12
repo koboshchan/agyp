@@ -16,7 +16,12 @@ export function normalizePool(v:unknown):string|null{
  if(!POOL_RE.test(t)||t==='default')throw Object.assign(new Error('Invalid pool tag'),{status:400});
  return t;
 }
-export const poolOf=(x:{pool?:string|null}|undefined|null)=>typeof x?.pool==='string'&&POOL_RE.test(x.pool)?x.pool:null;
+// Absent or null means the default pool (legacy rows). A present but malformed value (wrong type or invalid tag)
+// returns undefined, which matches no pool at all, so routing fails closed instead of widening into default.
+export function poolOf(x:{pool?:unknown}|undefined|null):string|null|undefined{
+ const v=x?.pool;if(v===undefined||v===null)return null;
+ return typeof v==='string'&&POOL_RE.test(v)&&v!=='default'?v:undefined;
+}
 export const digest=(s:string)=>createHash('sha256').update(s).digest('hex');
 export const secret=()=>randomBytes(32).toString('base64url');
 export function equal(a:string,b:string){const x=Buffer.from(a,'hex'),y=Buffer.from(b,'hex');return x.length===y.length&&timingSafeEqual(x,y);}

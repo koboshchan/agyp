@@ -115,9 +115,12 @@ export class Pool {
   const q=quota(a.buckets,f,now);
   return q.available&&(a.status==='ready'||q.known)&&(!requiresUltra(model)||q.known);
  }
- // Pool is REQUIRED: null selects only untagged accounts, a tag selects only that exact tag. Never falls back.
- inPool(pool:string|null){return this.store.accounts().filter(a=>poolOf(a)===pool);}
- route(model:string,excluded=new Set<string>(),pool:string|null=null):{account:Account;model:string}|undefined{
+ // The pool argument is required on route/select/inPool (no default, so a caller cannot forget it and silently use the
+ // untagged pool). null selects only untagged accounts, a tag selects only that exact tag, and undefined (a malformed
+ // stored key tag) selects nothing. Never falls back.
+ inPool(pool:string|null|undefined){return pool===undefined?[]:this.store.accounts().filter(a=>poolOf(a)===pool);}
+ route(model:string,excluded=new Set<string>(),pool:string|null|undefined):{account:Account;model:string}|undefined{
+  if(pool===undefined)return undefined;
   const scoped=this.inPool(pool),accounts=scoped.filter(a=>!excluded.has(a.id)),ak=activeKey(pool,family(model));
   const choose=(list:Account[],upstream=model)=>{
    const a=list.find(a=>a.id===this.active[ak])??list[0];
@@ -139,7 +142,7 @@ export class Pool {
   }
   delete this.active[ak];
  }
- select(model:string,excluded=new Set<string>(),pool:string|null=null){return this.route(model,excluded,pool)?.account;}
+ select(model:string,excluded=new Set<string>(),pool:string|null|undefined){return this.route(model,excluded,pool)?.account;}
  failed(id:string,model:string,status:number,text:string){
   const a=this.account(id);if(!a)return false;let retry=false;const now=Date.now(),f=this.quotaFamily(a,model);
   if((status===400||status===403)&&subscriptionRequired(status,text)){a.denied[modelKey(model)]=now+1800_000;retry=true;}
@@ -151,5 +154,5 @@ export class Pool {
   }else if(!retry&&status===401){if(a.status!=='disabled')a.status='auth_error';retry=true;}
   this.store.putAccount(a);return retry;
  }
- safe(){return (this.store.accounts() as PoolAccount[]).map(a=>({...a,pool:poolOf(a)})).map(({id,email,pool,status,shared,blocked,buckets,updated,cooldowns,denied,verification})=>({id,email,pool,status,shared,blocked,buckets,updated,cooldowns,denied,...(verification?{verification:{url:safeVerificationURL(verification.url),observedAt:verification.observedAt}}:{})}));}
+ safe(){return (this.store.accounts() as PoolAccount[]).map(a=>({...a,pool:poolOf(a)??null,poolInvalid:poolOf(a)===undefined})).map(({id,email,pool,poolInvalid,status,shared,blocked,buckets,updated,cooldowns,denied,verification})=>({id,email,pool,poolInvalid,status,shared,blocked,buckets,updated,cooldowns,denied,...(verification?{verification:{url:safeVerificationURL(verification.url),observedAt:verification.observedAt}}:{})}));}
 }

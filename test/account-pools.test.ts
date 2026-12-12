@@ -22,8 +22,8 @@ test('pool tag normalization and validation',()=>{
  assert.equal(normalizePool('  Team-A '),'team-a');assert.equal(normalizePool('a.b_c-1'),'a.b_c-1');
  for(const bad of ['','   ','default','DEFAULT',' Default ','-x','.x','a b','a/b','a@b','x'.repeat(33),'é','a\nb',0,1,true,{},[],['a']])assert.throws(()=>normalizePool(bad as any),/pool/i,JSON.stringify(bad));
  assert.equal(normalizePool('x'.repeat(32)),'x'.repeat(32));
- assert.equal(poolOf({pool:null}),null);assert.equal(poolOf({}),null);assert.equal(poolOf(undefined),null);
- assert.equal(poolOf({pool:'Bad Tag'}),null,'corrupt stored tag is not honoured as a tag');
+ assert.equal(poolOf({pool:null}),null);assert.equal(poolOf({}),null);assert.equal(poolOf(undefined),null);assert.equal(poolOf(null),null);
+ for(const bad of ['Bad Tag','',' a',5,0,false,{},['a'],'default'])assert.equal(poolOf({pool:bad as any}),undefined,'malformed persisted tag fails closed: '+JSON.stringify(bad));
  assert.equal(poolOf({pool:'ok'}),'ok');
 });
 
@@ -31,7 +31,7 @@ test('pool routing isolation in both directions, exhausted pool fails closed, ac
  const dir=tmp(),s=new Store(dir),p=new Pool(s,'http://x','','');
  try{
   s.putAccount(acct('d1'));s.putAccount(acct('d2',null));s.putAccount(acct('a1','alpha'));s.putAccount(acct('b1','beta'));
-  assert(['d1','d2'].includes(p.select('gemini-flash')!.id));
+  assert(['d1','d2'].includes(p.select('gemini-flash',new Set(),null)!.id));
   assert(['d1','d2'].includes(p.select('gemini-flash',new Set(),null)!.id));
   assert.equal(p.select('gemini-flash',new Set(),'alpha')?.id,'a1');
   assert.equal(p.select('gemini-flash',new Set(),'beta')?.id,'b1');
@@ -203,6 +203,96 @@ test('re-tagging a key between requests takes effect and never leaks the old poo
   h.store.setKeyPool(k.key.id,'beta');r=await h.gen(token);await r.text();assert.equal(h.calls.at(-1)!.auth,'Bearer tok-b');
   h.store.setKeyPool(k.key.id,null);const n=h.calls.length;r=await h.gen(token);assert.equal(r.status,503);await r.text();assert.equal(h.calls.length,n,'cleared tag means default pool, which is empty, so fail closed');
  }finally{await h.done();}
+});
+
+test('malformed persisted tags fail closed, never broaden into the default pool',async()=>{
+ const h=await harness();
+ try{
+  h.store.putAccount(acct('d'));
+  for(const bad of [5,'Bad Tag','',{},true])h.store.putAccount(acct('bad'+JSON.stringify(bad).length,bad as any));
+  // corrupted ACCOUNT tags: not default, not any tag
+  assert.equal(h.pool.inPool(null).map(a=>a.id).join(),'d');
+  assert.equal(h.pool.inPool(undefined).length,0);
+  assert.equal(h.pool.select('gemini-flash',new Set(['d']),null),undefined);
+  assert(h.pool.safe().filter(a=>a.id!=='d').every(a=>a.poolInvalid===true&&a.pool===null));
+  const plain=h.store.createKey({name:'p'});let r=await h.gen(h.sess(plain));assert.equal(r.status,200);await r.text();assert.equal(h.calls.at(-1)!.auth,'Bearer tok-d');
+  // corrupted KEY tags (written straight into SQLite, bypassing validation)
+  for(const bad of [5,'Bad Tag','','default',3.5]){
+   const k=h.store.createKey({name:'k'+String(bad)});h.store.db.prepare('UPDATE keys SET pool=? WHERE id=?').run(bad as any,k.key.id);
+   const n=h.calls.length;
+   r=await h.gen(h.sess(k));assert([403,503].includes(r.status),'corrupt key tag '+JSON.stringify(bad)+' '+r.status);if(typeof bad==='string'&&!/^[a-z0-9]/.test(bad)||bad==='default'||bad==='Bad Tag')assert.equal(r.status,403);await r.text();
+   const b=await fetch(h.config.origin+'/v1internal:loadCodeAssist',{method:'POST',headers:{authorization:'Bearer '+h.sess(k),'content-type':'application/json'},body:'{"metadata":{"ideType":"ANTIGRAVITY"}}'});await b.text();
+   assert([403,503].includes(b.status));
+   const c=await fetch(h.config.origin+'/v1internal:fetchAvailableModels',{method:'POST',headers:{authorization:'Bearer '+h.sess(k),'content-type':'application/json'},body:'{}'});assert([403,503].includes(c.status));await c.text();
+   assert.equal(h.calls.length,n,'no upstream call for a malformed key tag');
+  }
+  // legacy absent/null key tag is the default pool
+  h.store.db.prepare('UPDATE keys SET pool=NULL WHERE id=?').run(plain.key.id);r=await h.gen(h.sess(plain));assert.equal(r.status,200);await r.text();
+ }finally{await h.done();}
+});
+
+function deferred<T>(){let resolve!:(v:T)=>void;const promise=new Promise<T>(r=>resolve=r);return {promise,resolve};}
+const tick=()=>new Promise(r=>setTimeout(r,25));
+
+test('retag or revoke while awaiting the OAuth token never sends to the old pool (deterministic)',async()=>{
+ const scenarios:{name:string,mutate:(h:Awaited<ReturnType<typeof harness>>,k:any)=>void,expect:number|'other'}[]=[
+  {name:'account retagged away',mutate:(h)=>h.store.setAccountPool('a1','beta'),expect:'other'},
+  {name:'account removed',mutate:(h)=>h.store.removeAccount('a1'),expect:'other'},
+  {name:'key retagged',mutate:(h,k)=>h.store.setKeyPool(k.key.id,'beta'),expect:401},
+  {name:'key retagged to default',mutate:(h,k)=>h.store.setKeyPool(k.key.id,null),expect:401},
+  {name:'key revoked',mutate:(h,k)=>h.store.revoke(k.key.id),expect:401},
+ ];
+ for(const sc of scenarios){
+  const h=await harness();
+  try{
+   h.store.putAccount(acct('a1','alpha'));h.store.putAccount(acct('a2','alpha'));h.store.putAccount(acct('b','beta'));h.store.putAccount(acct('d'));
+   const k=h.store.createKey({name:'k',pool:'alpha'}),token=h.sess(k),gate=deferred<string>();let waiting=0;
+   const real=h.pool.access.bind(h.pool);
+   h.pool.access=((id:string,force?:boolean)=>{if(id==='a1'&&!force){waiting++;return gate.promise;}return real(id,force);}) as any;
+   const pending=h.gen(token);
+   while(!waiting)await tick();
+   sc.mutate(h,k);
+   gate.resolve('tok-a1');
+   const r=await pending;await r.text();
+   if(sc.expect==='other'){assert.equal(r.status,200,sc.name);assert.deepEqual(h.calls.map(c=>c.auth),['Bearer tok-a2'],sc.name+': a1 never contacted, no cross-pool account used');}
+   else{assert.equal(r.status,sc.expect,sc.name);assert.equal(h.calls.length,0,sc.name+': nothing sent upstream');}
+  }finally{await h.done();}
+ }
+});
+
+test('retag during forced refresh after upstream 401 never resends',async()=>{
+ for(const which of ['account','key'] as const){
+  const h=await harness();
+  try{
+   h.store.putAccount(acct('a1','alpha'));h.store.putAccount(acct('b','beta'));h.store.putAccount(acct('d'));
+   const k=h.store.createKey({name:'k',pool:'alpha'}),token=h.sess(k),gate=deferred<string>();let waiting=0;
+   h.behavior['tok-a1']=401;
+   const real=h.pool.access.bind(h.pool);
+   h.pool.access=((id:string,force?:boolean)=>{if(force){waiting++;return gate.promise;}return real(id,force);}) as any;
+   const pending=h.gen(token);while(!waiting)await tick();
+   if(which==='account')h.store.setAccountPool('a1','beta');else h.store.setKeyPool(k.key.id,'beta');
+   gate.resolve('fresh-token');
+   const r=await pending;await r.text();
+   assert.deepEqual(h.calls.map(c=>c.auth),['Bearer tok-a1'],which+': only the original pre-retag send happened');
+   assert([401,503].includes(r.status),which+' '+r.status);
+  }finally{await h.done();}
+ }
+});
+
+test('bootstrap: retag or revoke while awaiting token never sends upstream',async()=>{
+ for(const which of ['account','key','revoke'] as const){
+  const h=await harness();
+  try{
+   h.store.putAccount(acct('a1','alpha'));h.store.putAccount(acct('b','beta'));h.store.putAccount(acct('d'));
+   const k=h.store.createKey({name:'k',pool:'alpha',allowance:100}),token=h.sess(k),gate=deferred<string>();let waiting=0;
+   h.pool.access=((id:string)=>{waiting++;return gate.promise;}) as any;
+   const pending=fetch(h.config.origin+'/v1internal:loadCodeAssist',{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json'},body:'{"metadata":{"ideType":"ANTIGRAVITY"}}'});
+   while(!waiting)await tick();
+   if(which==='account')h.store.setAccountPool('a1','beta');else if(which==='key')h.store.setKeyPool(k.key.id,'beta');else h.store.revoke(k.key.id);
+   gate.resolve('tok-a1');const r=await pending;await r.text();
+   assert([401,503].includes(r.status),which+' '+r.status);assert.equal(h.calls.length,0,which);
+  }finally{await h.done();}
+ }
 });
 
 class Peer{
