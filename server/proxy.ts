@@ -3,7 +3,7 @@ import type {Request,Response} from 'express';
 import {createParser} from 'eventsource-parser';
 import {Pool,family} from './pool.js';
 import {rewriteModel,rewriteURLModel,repairSignatures,signatureError} from './replay.js';
-import {Store,type Key,type Usage} from './store.js';
+import {Store,poolOf,type Key,type Usage} from './store.js';
 import {once} from 'node:events';
 import {abortable} from './bootstrap.js';
 import {admissionError} from './diagnostics.js';
@@ -101,9 +101,11 @@ export async function proxy(req:Request,res:Response,key:Key,store:Store,pool:Po
  const disconnect=()=>{if(!res.writableEnded)abort.abort();};res.on('close',disconnect);
  try{
   const tried=new Set<string>();let lastStatus=503,attempts=0;
-  const maxAttempts=Math.min(50,store.accounts().length*2+1);
+  const maxAttempts=Math.min(50,pool.inPool(poolOf(key)).length*2+1);
   while(attempts++<maxAttempts){
-   const route=pool.route(model,tried);if(!route)break;
+   // Re-read the key each attempt: a pool re-tag or revoke mid-request must never route into the old pool.
+   const current=store.key(key.id);if(!store.valid(current)||poolOf(current)!==poolOf(key))throw Object.assign(new Error('Key expired or revoked'),{status:401});
+   const route=pool.route(model,tried,poolOf(key));if(!route)break;
    const {account,model:routedModel}=route;tried.add(account.id);
    let requestRaw=routedModel===model?raw:rewriteModel(raw,routedModel);
    const requestPath=routedModel===model?req.originalUrl:rewriteURLModel(req.originalUrl,routedModel);

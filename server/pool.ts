@@ -1,5 +1,5 @@
 import {OAuth2Client} from 'google-auth-library';
-import {Store,type Account} from './store.js';
+import {Store,poolOf,type Account} from './store.js';
 import {authRevoked,detectVerification,modelKey,safeVerificationURL,subscriptionRequired,type Verification} from './google.js';
 
 export type Bucket={family:string;label:string;remaining:number;reset:number;disabled:boolean;bucketId?:string;models?:string[];shared?:boolean};
@@ -35,6 +35,8 @@ export function parseQuota(p:any):Bucket[]{
 }
 const usable=(b:Bucket,now:number)=>!b.disabled&&(b.remaining>0||(b.reset>0&&b.reset<=now));
 function quota(buckets:Bucket[],f:string,now:number){const q=buckets.filter(b=>b.family===f);return {known:q.length>0,available:q.every(b=>usable(b,now))};}
+// Active-account preference is scoped per pool: untagged keeps the bare family key, tagged pools use family@tag.
+const activeKey=(pool:string|null,f:string)=>pool===null?f:f+'@'+pool;
 export class Pool {
  active:Record<string,string>={}; refreshes=new Map<string,Promise<string>>(); polls=new Map<string,Promise<void>>();
  constructor(public store:Store,public base:string,public clientId:string,public clientSecret:string){}
@@ -113,11 +115,13 @@ export class Pool {
   const q=quota(a.buckets,f,now);
   return q.available&&(a.status==='ready'||q.known)&&(!requiresUltra(model)||q.known);
  }
- route(model:string,excluded=new Set<string>()):{account:Account;model:string}|undefined{
-  const accounts=this.store.accounts().filter(a=>!excluded.has(a.id));
+ // Pool is REQUIRED: null selects only untagged accounts, a tag selects only that exact tag. Never falls back.
+ inPool(pool:string|null){return this.store.accounts().filter(a=>poolOf(a)===pool);}
+ route(model:string,excluded=new Set<string>(),pool:string|null=null):{account:Account;model:string}|undefined{
+  const scoped=this.inPool(pool),accounts=scoped.filter(a=>!excluded.has(a.id)),ak=activeKey(pool,family(model));
   const choose=(list:Account[],upstream=model)=>{
-   const a=list.find(a=>a.id===this.active[family(model)])??list[0];
-   if(a){this.active[family(model)]=a.id;return {account:a,model:upstream};}
+   const a=list.find(a=>a.id===this.active[ak])??list[0];
+   if(a){this.active[ak]=a.id;return {account:a,model:upstream};}
   };
   const key=modelKey(model),trial='gemini-4-argon-trial';
   if(key===trial){
@@ -128,14 +132,14 @@ export class Pool {
   }
   const normal=accounts.filter(a=>this.eligible(a,model));
   if(normal.length)return choose(normal);
-  if(['gemini-4-argon','gemini-4-argon-low','gemini-4-argon-high'].includes(key)&&!this.store.accounts().some(a=>this.eligible(a,model))){
+  if(['gemini-4-argon','gemini-4-argon-low','gemini-4-argon-high'].includes(key)&&!scoped.some(a=>this.eligible(a,model))){
    // Affirmative Pro weekly trial evidence only; Carbon never degrades to trial.
    const pro=accounts.filter(a=>!a.shared&&this.eligible(a,trial)&&a.buckets.some(b=>b.bucketId==='gemini-argon-wtu-weekly'&&usable(b,Date.now())));
    if(pro.length)return choose(pro,trial);
   }
-  delete this.active[family(model)];
+  delete this.active[ak];
  }
- select(model:string,excluded=new Set<string>()){return this.route(model,excluded)?.account;}
+ select(model:string,excluded=new Set<string>(),pool:string|null=null){return this.route(model,excluded,pool)?.account;}
  failed(id:string,model:string,status:number,text:string){
   const a=this.account(id);if(!a)return false;let retry=false;const now=Date.now(),f=this.quotaFamily(a,model);
   if((status===400||status===403)&&subscriptionRequired(status,text)){a.denied[modelKey(model)]=now+1800_000;retry=true;}
@@ -147,5 +151,5 @@ export class Pool {
   }else if(!retry&&status===401){if(a.status!=='disabled')a.status='auth_error';retry=true;}
   this.store.putAccount(a);return retry;
  }
- safe(){return (this.store.accounts() as PoolAccount[]).map(({id,email,status,shared,blocked,buckets,updated,cooldowns,denied,verification})=>({id,email,status,shared,blocked,buckets,updated,cooldowns,denied,...(verification?{verification:{url:safeVerificationURL(verification.url),observedAt:verification.observedAt}}:{})}));}
+ safe(){return (this.store.accounts() as PoolAccount[]).map(a=>({...a,pool:poolOf(a)})).map(({id,email,pool,status,shared,blocked,buckets,updated,cooldowns,denied,verification})=>({id,email,pool,status,shared,blocked,buckets,updated,cooldowns,denied,...(verification?{verification:{url:safeVerificationURL(verification.url),observedAt:verification.observedAt}}:{})}));}
 }

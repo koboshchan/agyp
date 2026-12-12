@@ -1,7 +1,7 @@
 // Narrow, read-only CLI eligibility capability. Not a generic CloudCode proxy.
 import {z} from 'zod';
 import type {Request,Response} from 'express';
-import {Store,type Key} from './store.js';
+import {Store,poolOf,type Key} from './store.js';
 import {Pool,UA} from './pool.js';
 const PATH='/v1internal:loadCodeAssist';
 const requestSchema=z.object({metadata:z.object({ideType:z.literal('ANTIGRAVITY')}).strict()}).strict();
@@ -22,7 +22,7 @@ export function createBootstrap(store:Store,pool:Pool){
   if(!rates.has(key.id)&&rates.size>=4096)throw Object.assign(new Error('Bootstrap busy'),{status:429});
   rates.set(key.id,count);total++;
   if(count>30||total>300||inflight>=8)throw Object.assign(new Error('Bootstrap rate limit'),{status:429});
-  const account=store.accounts().find(a=>pool.eligible(a,''));
+  const keyPool=poolOf(key),account=pool.inPool(keyPool).find(a=>pool.eligible(a,''));
   if(!account)throw Object.assign(new Error('No eligible account'),{status:503});
   const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),15000);
   const disconnect=()=>{if(!res.writableEnded)abort.abort();};res.on('close',disconnect);inflight++;
@@ -31,7 +31,7 @@ export function createBootstrap(store:Store,pool:Pool){
    if(abort.signal.aborted||res.destroyed)return;
    if(!store.valid(store.key(key.id)))throw Object.assign(new Error('Key expired or revoked'),{status:401});
    const current=store.accounts().find(a=>a.id===account.id);
-   if(!current||!pool.eligible(current,''))throw Object.assign(new Error('Account no longer eligible'),{status:503});
+   if(!current||poolOf(current)!==keyPool||poolOf(store.key(key.id))!==keyPool||!pool.eligible(current,''))throw Object.assign(new Error('Account no longer eligible'),{status:503});
    const url=new URL(pool.base);url.pathname=PATH;url.search='';url.hash='';
    const upstream=await fetch(url,{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json','user-agent':UA},body:'{"metadata":{"ideType":"ANTIGRAVITY"}}',redirect:'error',signal:abort.signal});
    const chunks:Uint8Array[]=[];let size=0;

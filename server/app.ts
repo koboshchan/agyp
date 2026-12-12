@@ -6,13 +6,15 @@ import {parse,serialize} from 'cookie';
 import {z} from 'zod';
 import {randomBytes,createHash} from 'node:crypto';
 import {resolve} from 'node:path';
-import {Store,digest,secret,type Key} from './store.js';
+import {Store,digest,secret,normalizePool,poolOf,type Key} from './store.js';
 import {Pool} from './pool.js';
 import {boundedKey,proxy} from './proxy.js';
 import {createBootstrap,allowedBootstrap} from './bootstrap.js';
 
 export type Config={origin:string;upstream:string;clientId:string;clientSecret:string;oauthRedirect?:string;secure:boolean;trustedProxy?:string[];loginLimit?:number};
-const keySchema=z.object({name:z.string().trim().min(1).max(100),allowance:z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable().default(null),inputCap:z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable().default(null),outputCap:z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable().default(null),period:z.enum(['never','5h','weekly']).default('never'),expires:z.number().int().min(1).max(8640000000000000).nullable().default(null)}).strict();
+const poolSchema=z.string().max(64).transform((v,ctx)=>{try{return normalizePool(v);}catch{ctx.addIssue({code:'custom',message:'Invalid pool tag'});return z.NEVER;}}).nullable();
+const poolBody=z.object({pool:poolSchema}).strict();
+const keySchema=z.object({name:z.string().trim().min(1).max(100),allowance:z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable().default(null),inputCap:z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable().default(null),outputCap:z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable().default(null),period:z.enum(['never','5h','weekly']).default('never'),expires:z.number().int().min(1).max(8640000000000000).nullable().default(null),pool:poolSchema.default(null)}).strict();
 export function createApp(store:Store,config:Config){
  const app=express(),pool=new Pool(store,config.upstream,config.clientId,config.clientSecret),bootstrap=createBootstrap(store,pool);
  app.disable('x-powered-by');if(config.trustedProxy?.length)app.set('trust proxy',config.trustedProxy);
@@ -59,7 +61,7 @@ export function createApp(store:Store,config:Config){
   if(!profile.ok)throw new Error('Google profile failed');const user=await profile.json() as any;
   if(typeof user.email!=='string'||!user.verified_email)throw new Error('Verified Google email required');
   const existing=store.accounts().find(a=>a.email===user.email),id=existing?.id??randomBytes(16).toString('hex');
-  store.putAccount({id,email:user.email,refresh_token:tokens.refresh_token,access_token:tokens.access_token??'',token_expiry:tokens.expiry_date??0,status:'ready',shared:false,blocked:false,buckets:[],cooldowns:{},denied:{},updated:0});
+  store.putAccount({id,email:user.email,refresh_token:tokens.refresh_token,access_token:tokens.access_token??'',token_expiry:tokens.expiry_date??0,status:'ready',shared:false,blocked:false,buckets:[],cooldowns:{},denied:{},updated:0,pool:poolOf(existing)});
   await pool.poll(id).catch(()=>{});return id;
  }
  app.get('/oauth/callback',async(req,res)=>{await finishOAuth(z.string().parse(req.query.code),z.string().parse(req.query.state));res.redirect('/');});
@@ -73,9 +75,11 @@ export function createApp(store:Store,config:Config){
  });
  app.get('/api/keys',admin,(_req,res)=>res.json({keys:store.keys()}));
  app.post('/api/keys',admin,(req,res)=>{const k=store.createKey(keySchema.parse(req.body));res.status(201).json({token:k.token,key:store.safeKey(k.key)});});
+ app.put('/api/keys/:id/pool',admin,(req,res)=>{const {pool:p}=poolBody.parse(req.body);const r=store.setKeyPool(String(req.params.id),p);if(r===undefined){res.sendStatus(404);return;}res.json({ok:true,pool:r});});
  app.post('/api/keys/:id/revoke',admin,(req,res)=>{store.revoke(String(req.params.id));res.json({ok:true});});
  app.delete('/api/keys/:id',admin,(req,res)=>{store.deleteKey(String(req.params.id));res.json({ok:true});});
  app.get('/api/accounts',admin,(_req,res)=>res.json({accounts:pool.safe(),active:pool.active}));
+ app.put('/api/accounts/:id/pool',admin,(req,res)=>{const {pool:p}=poolBody.parse(req.body);const r=store.setAccountPool(String(req.params.id),p);if(r===undefined){res.sendStatus(404);return;}res.json({ok:true,pool:r});});
  app.post('/api/accounts/:id/refresh',admin,async(req,res)=>{await pool.poll(String(req.params.id));res.json({ok:true});});
  app.post('/api/accounts/:id/toggle',admin,(req,res)=>{const a=store.accounts().find(a=>a.id===req.params.id);if(!a){res.sendStatus(404);return;}a.status=a.status==='disabled'?'ready':'disabled';store.putAccount(a);res.json({ok:true});});
  app.delete('/api/accounts/:id',admin,(req,res)=>{store.removeAccount(String(req.params.id));res.json({ok:true});});
