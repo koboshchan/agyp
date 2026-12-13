@@ -1,3 +1,4 @@
+import {clientAddress} from './client-ip.js';
 import {MAX_REQUEST_BODY_BYTES} from './limits.js';
 // A multiplexed transport adapter only. Admission, routing and billing stay in proxy().
 import {WebSocketServer,WebSocket} from 'ws';
@@ -43,14 +44,15 @@ class SocketResponse extends Writable{
 }
 type Pending={method:string;path:string;headers:Record<string,string>;parts:Buffer[];bytes:number;timer:NodeJS.Timeout;res?:SocketResponse};
 
-export function attachWebSocket(server:Server,store:Store,pool:Pool,bootstrap=createBootstrap(store,pool),diagnostics?:LocalAdmissionDiagnostics){
+export function attachWebSocket(server:Server,store:Store,pool:Pool,bootstrap=createBootstrap(store,pool),diagnostics?:LocalAdmissionDiagnostics,trustedProxies:string[]=[]){
  const wss=new WebSocketServer({noServer:true,maxPayload:65536,perMessageDeflate:false});
+ const address=clientAddress(trustedProxies);
  const jobs=new Set<Promise<unknown>>();let stopping=false;
  let active=0,buffered=0,rateWindow=Date.now(),rateTotal=0;const perKey=new Map<string,number>(),ipRates=new Map<string,number>(),ipConnections=new Map<string,number>();
  server.on('upgrade',(req,socket,head)=>{
-  // Rate limits deliberately use the TCP peer, never spoofable forwarding headers.
+  // Forwarding headers are accepted only from explicitly configured TCP peers.
   if(Date.now()-rateWindow>=60000){rateWindow=Date.now();rateTotal=0;ipRates.clear();}
-  const ip=req.socket.remoteAddress??'unknown',rate=(ipRates.get(ip)??0)+1;
+  const ip=address(req),rate=(ipRates.get(ip)??0)+1;
   rateTotal++;if(ipRates.has(ip)||ipRates.size<4096)ipRates.set(ip,rate);else{socket.destroy();return;}
   if(stopping||rate>60||rateTotal>1000||(ipConnections.get(ip)??0)>=16){socket.end('HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n');return;}
   // CLI-only endpoint. Reject all browser origins, cookies, query credentials and unknown protocols.

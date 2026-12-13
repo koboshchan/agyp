@@ -9,9 +9,10 @@ if(!Number.isInteger(port)||port<1||port>65535)throw new Error('Invalid PORT');
 const diagnosticUntil=diagnosticDeadline(process.env.AGYP_ADMISSION_DIAGNOSTICS_UNTIL);
 const store=new Store(process.env.DATA_DIR??'./data');
 const diagnostics=diagnosticUntil?await startDiagnosticControl(store.dir,diagnosticUntil):undefined;
-const {app,pool,bootstrap}=createApp(store,{origin,upstream:process.env.UPSTREAM_BASE??'https://daily-cloudcode-pa.googleapis.com',clientId:process.env.GOOGLE_CLIENT_ID??'',clientSecret:process.env.GOOGLE_CLIENT_SECRET??'',oauthRedirect:process.env.OAUTH_REDIRECT_URI,secure:new URL(origin).protocol==='https:',trustedProxy:process.env.TRUSTED_PROXIES?.split(',').map(s=>s.trim()).filter(Boolean)});
+const trustedProxy=process.env.TRUSTED_PROXIES?.split(',').map(s=>s.trim()).filter(Boolean);
+const {app,pool,bootstrap}=createApp(store,{origin,upstream:process.env.UPSTREAM_BASE??'https://daily-cloudcode-pa.googleapis.com',clientId:process.env.GOOGLE_CLIENT_ID??'',clientSecret:process.env.GOOGLE_CLIENT_SECRET??'',oauthRedirect:process.env.OAUTH_REDIRECT_URI,secure:new URL(origin).protocol==='https:',trustedProxy});
 const server=app.listen(port,'0.0.0.0',()=>{console.log('agyp listening on port '+port);console.log('Administrator token: '+store.adminToken);});
-const transport=attachWebSocket(server,store,pool,bootstrap,diagnostics?.collector);
+const transport=attachWebSocket(server,store,pool,bootstrap,diagnostics?.collector,trustedProxy);
 server.requestTimeout=660_000;server.headersTimeout=30_000;
 // One bounded poller, no overlap, no detached processes. No external calls in test mode.
 let stopping=false;

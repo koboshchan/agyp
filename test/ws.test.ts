@@ -364,3 +364,25 @@ test('20 MiB bodies reach admission over HTTP and WS without upstream work',asyn
   assert.equal(store.used(key.key).total,0);assert.equal((store.db.prepare('SELECT COUNT(*) n FROM reservations').get() as any).n,0);
  }finally{await p.stop();await transport.close();await close(server);store.close();rmSync(dir,{recursive:true,force:true});}
 });
+test('trusted proxy clients have separate 16-socket buckets, direct header spoofing cannot bypass',async()=>{
+ for(const trusted of [true,false]){
+  const dir=mkdtempSync(join(tmpdir(),'agyp-ws-ip-')),store=new Store(dir);
+  const {app,pool}=createApp(store,{origin:'http://localhost',upstream:'http://127.0.0.1:1',clientId:'',clientSecret:'',secure:false});
+  const server=createServer(app),transport=attachWebSocket(server,store,pool,undefined,undefined,trusted?['127.0.0.1/32']:[]);
+  const url=await listen(server),peers:Peer[]=[];
+  const make=(ip:string)=>{const p=new Peer(url,{headers:{'x-real-ip':ip,'x-forwarded-for':ip}});peers.push(p);return p;};
+  try{
+   for(let i=0;i<16;i++)assert.equal((await make('203.0.113.1').next()).type,'challenge');
+   const overflow=make('203.0.113.1');
+   // ws emits (request,response) for rejected handshakes.
+   await new Promise<void>((resolve,reject)=>overflow.ws.once('unexpected-response',(_req,res)=>{try{assert.equal(res.statusCode,429);overflow.ws.terminate();resolve();}catch(e){reject(e);}}));
+   const other=make('203.0.113.2');
+   if(trusted)assert.equal((await other.next()).type,'challenge');
+   else await new Promise<void>((resolve,reject)=>other.ws.once('unexpected-response',(_req,res)=>{try{assert.equal(res.statusCode,429);other.ws.terminate();resolve();}catch(e){reject(e);}}));
+   await peers[0].stop();
+   // Wait for the server's close bookkeeping before reusing that slot.
+   await new Promise<void>(r=>setTimeout(r,20));
+   assert.equal((await make('203.0.113.1').next()).type,'challenge');
+  }finally{for(const p of peers)await p.stop();await transport.close();await close(server);store.close();rmSync(dir,{recursive:true,force:true});}
+ }
+});
