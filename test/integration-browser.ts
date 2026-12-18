@@ -25,7 +25,8 @@ for(let i=0;i<8;i++)store.putAccount({id:'table-'+i,email:['user4@example.com','
 // Reserve a random port before building Config, so origin matches the actual listener.
 const reservation=createServer();const port=await listen(reservation);await close(reservation);
 const origin=`http://127.0.0.1:${port}`;
-const {app}=createApp(store,{origin,secure:false,upstream:origin,clientId:'integration',clientSecret:'integration',loginLimit:1000});
+const {app,pool}=createApp(store,{origin,secure:false,upstream:origin,clientId:'integration',clientSecret:'integration',loginLimit:1000});
+pool.active={argon:'table-3',unknown:'table-0'};
 const server=createServer(app);
 let browser:Awaited<ReturnType<typeof chromium.launch>>|undefined;
 try {
@@ -71,6 +72,12 @@ try {
   await expect(table.locator('tbody tr').first().locator(':scope > th, :scope > td')).toHaveCount(5);
   await expect(table.getByRole('columnheader',{name:'Argon',exact:true})).toHaveCount(0);
   await expect(table.getByText('Argon · weekly',{exact:false})).toHaveCount(0);
+  await expect(table.locator('.account-details')).toHaveCount(1);
+  await table.locator('.account-details summary').first().click();
+  await expect(table.locator('.account-details').first()).not.toContainText('Argon');
+  await table.locator('.account-details summary').first().click();
+  await expect(table.locator('tbody tr').nth(3)).toContainText('Shared Gemini pool · Active for Gemini');
+  await expect(table.locator('tbody tr').nth(0)).toContainText('Active for unknown');
   assert.ok(store.accounts()[0].buckets.some(b=>b.family==='argon'),'hidden quota remains stored');
   await expect(table.locator('.quota-high').first()).toBeVisible();
   await expect(table.getByText('Not available').first()).toBeAttached();

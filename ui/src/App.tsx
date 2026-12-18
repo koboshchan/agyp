@@ -3,7 +3,7 @@ import {useTable,type ColumnDef} from '@tanstack/react-table';
 import {Bar,BarChart,CartesianGrid,XAxis,YAxis} from 'recharts';
 import {Activity,KeyRound,Lock,Plus,RefreshCw,Server,Pause,Play,Trash2} from 'lucide-react';
 import {api,signIn,setCsrf,setUnauthorizedHandler} from '@/lib/api';
-import {accountFamilies,accountQuotaColumns,quotaWindow,quotaLevel,relativeReset,type QuotaBucket} from '@/lib/accounts';
+import {accountActiveLabels,accountFamilies,accountQuotaColumns,quotaWindow,quotaLevel,relativeReset,type QuotaBucket} from '@/lib/accounts';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Label} from '@/components/ui/label';
@@ -232,7 +232,7 @@ const addAccount=()=>act(async()=>{
        <table className="account-table"><caption className="sr-only">Connected accounts, remaining quotas and sharing controls</caption><thead><tr>
         <th scope="col" className="account-identity">Account</th><th scope="col">Status</th>{accountQuotaColumns.map(([f,label])=><th key={f} scope="col">{label}</th>)}<th scope="col" className="account-actions-heading">Actions</th>
        </tr></thead><tbody>{accounts.map(a=>{
-        const selected=Object.entries(active).filter(([,id])=>id===a.id).map(([f])=>accountFamilies.find(([id])=>id===f)?.[1]||f);
+        const selected=accountActiveLabels(active,a);
         const paused=a.status==='disabled',nm=a.email||a.id;
         const status=a.blocked?'Blocked':paused?'Paused':a.status==='ready'?'Ready':a.status==='auth_error'?'Auth error':String(a.status||'Unknown').replace(/_/g,' ').replace(/^./,(c:string)=>c.toUpperCase());
         const extra=(a.buckets||[]).filter((b:Any)=>!accountFamilies.some(([f])=>f===b.family));
