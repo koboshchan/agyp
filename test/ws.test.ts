@@ -75,7 +75,7 @@ test('upgrade throttling uses TCP peer rather than forged forwarding headers',as
  try{
   for(let i=0;i<61;i++){
    const ws=new WebSocket(config.origin.replace('http','ws')+'/transport','agyp.v1',{origin:'https://forbidden.invalid',headers:{'x-forwarded-for':'192.0.2.'+i}});ws.on('error',()=>{});
-   const [,response]=await once(ws,'unexpected-response') as any;assert.equal(response.statusCode,i<60?403:429);response.resume();ws.terminate();
+   const [,response]=await once(ws,'unexpected-response') as any;const code=response.statusCode;response.resume();ws.terminate();assert.equal(code,i<60?403:429);
   }
  }finally{await transport.close();await close(server);store.close();rmSync(dir,{recursive:true,force:true});}
 });
@@ -335,7 +335,18 @@ test('retained global socket 128 and TCP peer 16 caps still reject excess; close
  const config={origin:'',upstream:'http://127.0.0.1:1',clientId:'',clientSecret:'',secure:false};
  const {app,pool}=createApp(store,config),server=createServer(app),transport=attachWebSocket(server,store,pool);config.origin=await listen(server);
  const key=store.createKey({name:'fixture'}),peers:Peer[]=[];
- const rejected=async(ip:string,status:number)=>{const ws=new WebSocket(config.origin.replace('http','ws')+'/transport','agyp.v1',{localAddress:ip});ws.on('error',()=>{});const [,r]=await once(ws,'unexpected-response') as any;assert.equal(r.statusCode,status);r.resume();ws.terminate();};
+ const rejected=async(ip:string,status:number)=>{
+  const ws=new WebSocket(config.origin.replace('http','ws')+'/transport','agyp.v1',{localAddress:ip});
+  try{
+   const actual=await new Promise<number>((resolve,reject)=>{
+    ws.once('unexpected-response',(_req,r)=>{r.resume();resolve(r.statusCode??0);});
+    ws.once('open',()=>reject(new assert.AssertionError({message:`expected HTTP ${status} rejection for ${ip}, but WebSocket upgrade succeeded`,expected:status,actual:101,operator:'strictEqual'})));
+    ws.once('error',reject);
+    ws.once('close',()=>reject(new Error(`socket closed without HTTP ${status} response for ${ip}`)));
+   });
+   assert.equal(actual,status);
+  }finally{ws.terminate();}
+ };
  try{
   for(let i=0;i<128;i++){const p=new Peer(config.origin,{localAddress:'127.0.0.'+(2+Math.floor(i/16))});peers.push(p);await p.auth(key.token);}
   await rejected('127.0.0.2',429);
