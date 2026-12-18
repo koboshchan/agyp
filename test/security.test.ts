@@ -25,6 +25,7 @@ test('quota routing follows Go family windows, including model-labeled and share
  assert(!p.select('gemini-flash',new Set(),null));assert(!p.select('gemini-pro',new Set(),null));
  const healthy=s.accounts()[0];healthy.buckets[1].remaining=1;s.putAccount(healthy);assert(p.select('gemini-flash',new Set(),null));
  const a=s.accounts()[0];a.buckets.push({family:'gemini',label:'Shared weekly',remaining:0,reset:Date.now()+1e6});s.putAccount(a);assert(!p.select('gemini-flash',new Set(),null));
- for(const file of ['agyp.sqlite','agyp.sqlite-wal','agyp.sqlite-shm'])assert.equal(statSync(join(dir,file)).mode&0o777,0o600);
+ const fileMode=process.platform==='win32'?0o666:0o600;
+ for(const file of ['agyp.sqlite','agyp.sqlite-wal','agyp.sqlite-shm'])assert.equal(statSync(join(dir,file)).mode&0o777,fileMode);
  }finally{s.close();rmSync(dir,{recursive:true,force:true});}
 });

@@ -49,7 +49,7 @@ const direct=createServer((req,res)=>{
 let server:Server|undefined,transport:ReturnType<typeof attachWebSocket>|undefined;
 let releaseTimer:ReturnType<typeof setInterval>|undefined;
 try {
- const binary=join(dir,'agyp');
+ const binary=join(dir,process.platform==='win32'?'agyp.exe':'agyp');
  await execute('go',['build','-o',binary,'.'],process.env,resolve('cli'));
  const upstreamURL=await listen(upstream),directURL=await listen(direct);
  store.putAccount({id:'fake',email:'fake@example.invalid',refresh_token:'fake-refresh',access_token:'fake-google-access',token_expiry:Date.now()+1e6,status:'ready',shared:false,blocked:false,buckets:[{family:'gemini',label:'Gemini',remaining:1,reset:0}],cooldowns:{},denied:{},updated:Date.now()});

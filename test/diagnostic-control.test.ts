@@ -59,7 +59,7 @@ test('actual server default-off exposes no HTTP diagnostic route or socket',asyn
  const dir=mkdtempSync(join(tmpdir(),'agyp-main-off-'));const child=await mainFixture(dir);try{
   assert.equal(existsSync(join(dir,'admission-diagnostics.sock')),false);
   const response=await fetch(child.base+'/api/admission-diagnostics');assert.equal(response.status,401);
- }finally{const done=once(child,'close');child.kill('SIGTERM');const [code]=await done;assert.equal(code,0);rmSync(dir,{recursive:true,force:true});}
+ }finally{const done=once(child,'close');child.kill('SIGTERM');const [code,signal]=await done;if(process.platform==='win32')assert.equal(signal,'SIGTERM');else assert.equal(code,0);rmSync(dir,{recursive:true,force:true});}
 });
 test('actual enabled server shutdown clears records and removes socket',async()=>{
  const dir=mkdtempSync(join(tmpdir(),'agyp-main-on-'));const child=await mainFixture(dir,String(Date.now()+30000));try{

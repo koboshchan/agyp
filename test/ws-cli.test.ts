@@ -1,13 +1,24 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer,type Server} from 'node:http';
-import {mkdtempSync,rmSync,readFileSync} from 'node:fs';
+import {existsSync,mkdtempSync,rmSync,readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
-import {spawn} from 'node:child_process';
+import {delimiter,dirname,join} from 'node:path';
+import {spawn,spawnSync} from 'node:child_process';
 import {Store} from '../server/store.js';
 import {createApp} from '../server/app.js';
 import {attachWebSocket} from '../server/ws.js';
+function goRaceEnv(extra:Record<string,string>):NodeJS.ProcessEnv{
+ const env:NodeJS.ProcessEnv={...process.env,...extra};
+ if(process.platform==='win32'&&process.arch==='x64'&&!env.CC){
+  const machine=(cc:string)=>spawnSync(cc,['-dumpmachine'],{encoding:'utf8'}).stdout??'';
+  if(!/x86_64|amd64/i.test(machine('gcc'))){
+   const cc=['C:\\msys64\\ucrt64\\bin\\gcc.exe','C:\\msys64\\mingw64\\bin\\gcc.exe','C:\\mingw64\\bin\\gcc.exe'].find(p=>existsSync(p)&&/x86_64|amd64/i.test(machine(p)));
+   if(cc){const pathKey=Object.keys(env).find(k=>k.toLowerCase()==='path')??'PATH';env.CC=cc;env[pathKey]=dirname(cc)+delimiter+(env[pathKey]??'');}
+  }
+ }
+ return env;
+}
 async function listen(s:Server){await new Promise<void>(r=>s.listen(0,'127.0.0.1',r));return 'http://127.0.0.1:'+(s.address() as any).port;}
 async function close(s:Server){s.closeAllConnections();await new Promise<void>(r=>s.close(()=>r()));}
 test('native Go websocket client interoperates with real Node adapter, concurrent streaming and billing',async()=>{
@@ -18,7 +29,7 @@ test('native Go websocket client interoperates with real Node adapter, concurren
  store.putAccount({id:'a',email:'fake@example.invalid',refresh_token:'fake',access_token:'fake',token_expiry:Date.now()+1e6,status:'ready',shared:false,blocked:false,buckets:[{family:'gemini',label:'Gemini',remaining:1,reset:0}],cooldowns:{},denied:{},updated:Date.now()});
  const key=store.createKey({name:'fixture'}),boundedKey=store.createKey({name:'zero-budget',allowance:0});
  try{
-  const proc=spawn('go',['test','-race','-run','^TestWSNodeIntegration$','-count=1','.'],{cwd:join(process.cwd(),'cli'),env:{...process.env,AGYP_WS_TEST_BASE:config.origin,AGYP_WS_TEST_KEY:key.token,AGYP_WS_BOUNDED_KEY:boundedKey.token},stdio:['ignore','pipe','pipe']});
+  const proc=spawn('go',['test','-race','-run','^TestWSNodeIntegration$','-count=1','.'],{cwd:join(process.cwd(),'cli'),env:goRaceEnv({AGYP_WS_TEST_BASE:config.origin,AGYP_WS_TEST_KEY:key.token,AGYP_WS_BOUNDED_KEY:boundedKey.token}),stdio:['ignore','pipe','pipe']});
   let output='';proc.stdout.on('data',c=>output+=c);proc.stderr.on('data',c=>output+=c);
   const code=await new Promise<number|null>((resolve,reject)=>{proc.on('error',reject);proc.on('close',resolve);});
   assert.equal(code,0,output);assert.equal(connections,2);assert.equal(bootstrapCalls,2);assert.deepEqual({...store.used(boundedKey.key)},{input:0,output:0,total:0});assert.equal(compatCalls,JSON.parse(readFileSync(new URL('./fixtures/cloudcode-paths.json',import.meta.url),'utf8')).filter((c:any)=>c.allowed).length);assert.equal(calls,5);const matrix=JSON.parse(readFileSync(new URL('./fixtures/cloudcode-paths.json',import.meta.url),'utf8')) as {method:string;path:string;allowed:boolean}[];

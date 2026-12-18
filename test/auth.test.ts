@@ -7,7 +7,8 @@ import {createHmac} from 'node:crypto';
 import {Store,windowStart,nextReset} from '../server/store.js';
 function setup(){const dir=mkdtempSync(join(tmpdir(),'agyp-'));const s=new Store(dir);return {s,dir,cleanup(){s.close();rmSync(dir,{recursive:true,force:true});}};}
 test('plaintext protected keys persist; no key exposure in safe lists',()=>{
- const {s,dir,cleanup}=setup();try{const k=s.createKey({name:'test'});assert.equal(s.key(k.key.id)?.token,k.token);assert.equal(statSync(join(dir,'agyp.sqlite')).mode&0o777,0o600);assert.equal(statSync(dir).mode&0o777,0o700);
+ const fileMode=process.platform==='win32'?0o666:0o600,dirMode=process.platform==='win32'?0o666:0o700;
+ const {s,dir,cleanup}=setup();try{const k=s.createKey({name:'test'});assert.equal(s.key(k.key.id)?.token,k.token);assert.equal(statSync(join(dir,'agyp.sqlite')).mode&0o777,fileMode);assert(statSync(dir).isDirectory());assert.equal(statSync(dir).mode&0o777,dirMode);
  assert(!JSON.stringify(s.keys()).includes(k.token));assert.equal(s.adminToken,s.key(s.keys()[0].id)?.token);}finally{cleanup();}
 });
 test('challenge HMAC succeeds once; invalid proof consumes challenge; unknown key indistinguishable',()=>{
