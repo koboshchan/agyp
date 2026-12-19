@@ -70,12 +70,12 @@ test('transport bounds empty chunks, chunk count, frame size, request slots and 
   assert.equal((store.db.prepare('SELECT COUNT(*) n FROM reservations').get() as any).n,0);
  }finally{await Promise.all(peers.map(p=>p.stop()));await transport.close();await close(server);store.close();rmSync(dir,{recursive:true,force:true});}
 });
-test('upgrade throttling uses TCP peer rather than forged forwarding headers',async()=>{
+test('invalid browser upgrades stay rejected without per-IP or global upgrade-rate throttling',async()=>{
  const dir=mkdtempSync(join(tmpdir(),'agyp-ws-rate-')),store=new Store(dir),config={origin:'',upstream:'http://127.0.0.1:1',clientId:'',clientSecret:'',secure:false};const {app,pool}=createApp(store,config),server=createServer(app);const transport=attachWebSocket(server,store,pool);config.origin=await listen(server);
  try{
-  for(let i=0;i<61;i++){
+  for(let i=0;i<1002;i++){
    const ws=new WebSocket(config.origin.replace('http','ws')+'/transport','agyp.v1',{origin:'https://forbidden.invalid',headers:{'x-forwarded-for':'192.0.2.'+i}});ws.on('error',()=>{});
-   const [,response]=await once(ws,'unexpected-response') as any;const code=response.statusCode;response.resume();ws.terminate();assert.equal(code,i<60?403:429);
+   const [,response]=await once(ws,'unexpected-response') as any;const code=response.statusCode;response.resume();ws.terminate();assert.equal(code,403);
   }
  }finally{await transport.close();await close(server);store.close();rmSync(dir,{recursive:true,force:true});}
 });
@@ -330,7 +330,7 @@ test('one key admits 17 sockets and 129 simultaneous requests; reconnect is fres
  }finally{release();await Promise.all(peers.map(p=>p.stop()));await transport.close();await close(server);store.close();rmSync(dir,{recursive:true,force:true});}
 });
 
-test('retained global socket 128 and TCP peer 16 caps still reject excess; closed sockets free slots',async()=>{
+test('4096 global sockets cap rejects excess without a per-IP cap; closed sockets free slots',async()=>{
  const dir=mkdtempSync(join(tmpdir(),'agyp-ws-socket-caps-')),store=new Store(dir);
  const config={origin:'',upstream:'http://127.0.0.1:1',clientId:'',clientSecret:'',secure:false};
  const {app,pool}=createApp(store,config),server=createServer(app),transport=attachWebSocket(server,store,pool);config.origin=await listen(server);
@@ -348,8 +348,8 @@ test('retained global socket 128 and TCP peer 16 caps still reject excess; close
   }finally{ws.terminate();}
  };
  try{
-  for(let i=0;i<128;i++){const p=new Peer(config.origin,{localAddress:'127.0.0.'+(2+Math.floor(i/16))});peers.push(p);await p.auth(key.token);}
-  await rejected('127.0.0.2',429);
+  for(let i=0;i<4096;i++){const p=new Peer(config.origin,{localAddress:'127.0.0.2'});peers.push(p);await p.auth(key.token);}
+  await rejected('127.0.0.2',403);
   await rejected('127.0.0.20',403);
   await Promise.all(peers.map(p=>p.stop()));
   const fresh=new Peer(config.origin,{localAddress:'127.0.0.20'});peers.push(fresh);await fresh.auth(key.token);
@@ -375,7 +375,7 @@ test('20 MiB bodies reach admission over HTTP and WS without upstream work',asyn
   assert.equal(store.used(key.key).total,0);assert.equal((store.db.prepare('SELECT COUNT(*) n FROM reservations').get() as any).n,0);
  }finally{await p.stop();await transport.close();await close(server);store.close();rmSync(dir,{recursive:true,force:true});}
 });
-test('trusted proxy clients have separate 16-socket buckets, direct header spoofing cannot bypass',async()=>{
+test('trusted and direct clients have no per-IP socket throttle',async()=>{
  for(const trusted of [true,false]){
   const dir=mkdtempSync(join(tmpdir(),'agyp-ws-ip-')),store=new Store(dir);
   const {app,pool}=createApp(store,{origin:'http://localhost',upstream:'http://127.0.0.1:1',clientId:'',clientSecret:'',secure:false});
@@ -383,13 +383,8 @@ test('trusted proxy clients have separate 16-socket buckets, direct header spoof
   const url=await listen(server),peers:Peer[]=[];
   const make=(ip:string)=>{const p=new Peer(url,{headers:{'x-real-ip':ip,'x-forwarded-for':ip}});peers.push(p);return p;};
   try{
-   for(let i=0;i<16;i++)assert.equal((await make('203.0.113.1').next()).type,'challenge');
-   const overflow=make('203.0.113.1');
-   // ws emits (request,response) for rejected handshakes.
-   await new Promise<void>((resolve,reject)=>overflow.ws.once('unexpected-response',(_req,res)=>{try{assert.equal(res.statusCode,429);overflow.ws.terminate();resolve();}catch(e){reject(e);}}));
-   const other=make('203.0.113.2');
-   if(trusted)assert.equal((await other.next()).type,'challenge');
-   else await new Promise<void>((resolve,reject)=>other.ws.once('unexpected-response',(_req,res)=>{try{assert.equal(res.statusCode,429);other.ws.terminate();resolve();}catch(e){reject(e);}}));
+   for(let i=0;i<65;i++)assert.equal((await make('203.0.113.1').next()).type,'challenge');
+   assert.equal((await make('203.0.113.2').next()).type,'challenge');
    await peers[0].stop();
    // Wait for the server's close bookkeeping before reusing that slot.
    await new Promise<void>(r=>setTimeout(r,20));

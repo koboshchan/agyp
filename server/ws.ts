@@ -1,4 +1,3 @@
-import {clientAddress} from './client-ip.js';
 import {MAX_REQUEST_BODY_BYTES} from './limits.js';
 // A multiplexed transport adapter only. Admission, routing and billing stay in proxy().
 import {WebSocketServer,WebSocket} from 'ws';
@@ -44,22 +43,16 @@ class SocketResponse extends Writable{
 }
 type Pending={method:string;path:string;headers:Record<string,string>;parts:Buffer[];bytes:number;timer:NodeJS.Timeout;res?:SocketResponse};
 
-export function attachWebSocket(server:Server,store:Store,pool:Pool,bootstrap=createBootstrap(store,pool),diagnostics?:LocalAdmissionDiagnostics,trustedProxies:string[]=[]){
+export function attachWebSocket(server:Server,store:Store,pool:Pool,bootstrap=createBootstrap(store,pool),diagnostics?:LocalAdmissionDiagnostics,_trustedProxies:string[]=[]){
  const wss=new WebSocketServer({noServer:true,maxPayload:65536,perMessageDeflate:false});
- const address=clientAddress(trustedProxies);
  const jobs=new Set<Promise<unknown>>();let stopping=false;
- let active=0,buffered=0,rateWindow=Date.now(),rateTotal=0;const perKey=new Map<string,number>(),ipRates=new Map<string,number>(),ipConnections=new Map<string,number>();
+ let active=0,buffered=0;const perKey=new Map<string,number>();
  server.on('upgrade',(req,socket,head)=>{
-  // Forwarding headers are accepted only from explicitly configured TCP peers.
-  if(Date.now()-rateWindow>=60000){rateWindow=Date.now();rateTotal=0;ipRates.clear();}
-  const ip=address(req),rate=(ipRates.get(ip)??0)+1;
-  rateTotal++;if(ipRates.has(ip)||ipRates.size<4096)ipRates.set(ip,rate);else{socket.destroy();return;}
-  if(stopping||rate>60||rateTotal>1000||(ipConnections.get(ip)??0)>=16){socket.end('HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n');return;}
+  // Production policy: 4096 total sockets, no per-IP or upgrade-rate throttle.
+  if(stopping){socket.end('HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n');return;}
   // CLI-only endpoint. Reject all browser origins, cookies, query credentials and unknown protocols.
-  if(req.url!=='/transport'||req.headers.origin||req.headers.cookie||req.headers['sec-websocket-protocol']!=='agyp.v1'||wss.clients.size>=128){socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');return;}
+  if(req.url!=='/transport'||req.headers.origin||req.headers.cookie||req.headers['sec-websocket-protocol']!=='agyp.v1'||wss.clients.size>=4096){socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');return;}
   wss.handleUpgrade(req,socket,head,ws=>{
-   ipConnections.set(ip,(ipConnections.get(ip)??0)+1);
-   ws.once('close',()=>{const n=(ipConnections.get(ip)??1)-1;if(n>0)ipConnections.set(ip,n);else ipConnections.delete(ip);});
    wss.emit('connection',ws,req);
   });
  });
