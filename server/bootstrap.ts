@@ -8,7 +8,6 @@ const requestSchema=z.object({metadata:z.object({ideType:z.literal('ANTIGRAVITY'
 const tier=z.object({id:z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),name:z.string().max(100).regex(/^[A-Za-z0-9 ()+._-]*$/).optional()});
 export function allowedBootstrap(method:string,path:string){return method==='POST'&&path===PATH;}
 export function createBootstrap(store:Store,pool:Pool){
- let inflight=0,window=Date.now(),total=0;const rates=new Map<string,number>();
  return async function bootstrap(req:Request,res:Response,key:Key){
   store.assertServiceAvailable(key);
   if(!allowedBootstrap(req.method,req.originalUrl))throw Object.assign(new Error('Bootstrap endpoint forbidden'),{status:403});
@@ -17,15 +16,10 @@ export function createBootstrap(store:Store,pool:Pool){
   if(raw.length>1024)throw Object.assign(new Error('Bootstrap body too large'),{status:413});
   let value;try{value=JSON.parse(raw.toString());}catch{throw Object.assign(new Error('Expected JSON object'),{status:400});}
   requestSchema.parse(value);
-  if(Date.now()-window>=60000){window=Date.now();total=0;rates.clear();}
-  const count=(rates.get(key.id)??0)+1;
-  if(!rates.has(key.id)&&rates.size>=4096)throw Object.assign(new Error('Bootstrap busy'),{status:429});
-  rates.set(key.id,count);total++;
-  if(count>30||total>300||inflight>=8)throw Object.assign(new Error('Bootstrap rate limit'),{status:429});
   const keyPool=poolOf(key),account=pool.inPool(keyPool).find(a=>pool.eligible(a,''));
   if(!account)throw Object.assign(new Error('No eligible account'),{status:503});
   const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),15000);
-  const disconnect=()=>{if(!res.writableEnded)abort.abort();};res.on('close',disconnect);inflight++;
+  const disconnect=()=>{if(!res.writableEnded)abort.abort();};res.on('close',disconnect);
   try{
    const token=await abortable(pool.access(account.id),abort.signal);
    if(abort.signal.aborted||res.destroyed)return;
@@ -46,7 +40,7 @@ export function createBootstrap(store:Store,pool:Pool){
    if(!store.valid(store.key(key.id)))throw Object.assign(new Error('Key expired or revoked'),{status:401});
    // Never expose project IDs, account details, credits, links or arbitrary Google fields.
    res.status(200).json(out);
-  }finally{clearTimeout(timer);res.off('close',disconnect);inflight--;}
+  }finally{clearTimeout(timer);res.off('close',disconnect);}
  };
 }
 // OAuth refresh is shared pool work and cannot be aborted by one CLI request.

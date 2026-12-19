@@ -63,9 +63,9 @@ test('single-port HTTP handshake RBAC CSRF replay exact proxy rotation streaming
  store.revoke(user.key.id);assert.equal((await call('/api/me',{headers:nh})).status,401);
  }finally{await close(server);await close(upstream);store.close();rmSync(dir,{recursive:true,force:true});}
 });
-test('handshake rate limit',async()=>{
- const dir=mkdtempSync(join(tmpdir(),'agyp-')),s=new Store(dir),config={origin:'http://localhost',upstream:'http://localhost',clientId:'',clientSecret:'',secure:false,loginLimit:2};const {app}=createApp(s,config),server=createServer(app),base=await listen(server);try{
- for(let n=0;n<2;n++)assert.equal((await fetch(base+'/auth/challenge',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({keyId:'f'.repeat(16)})})).status,200);
- assert.equal((await fetch(base+'/auth/challenge',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({keyId:'f'.repeat(16)})})).status,429);
+test('handshakes have no request rate limit',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'agyp-')),s=new Store(dir),config={origin:'http://localhost',upstream:'http://localhost',clientId:'',clientSecret:'',secure:false};const {app}=createApp(s,config),server=createServer(app),base=await listen(server);try{
+ for(let n=0;n<1002;n++)assert.equal((await fetch(base+'/auth/challenge',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({keyId:'f'.repeat(16)})})).status,200);
+ assert.equal((await fetch(base+'/auth/challenge',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({keyId:'f'.repeat(16)})})).status,200);
  }finally{await close(server);s.close();rmSync(dir,{recursive:true,force:true});}
 });

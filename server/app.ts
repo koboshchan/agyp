@@ -1,7 +1,6 @@
 import {MAX_REQUEST_BODY_BYTES} from './limits.js';
 import express,{type Request,type Response,type NextFunction} from 'express';
 import helmet from 'helmet';
-import {rateLimit} from 'express-rate-limit';
 import {parse,serialize} from 'cookie';
 import {z} from 'zod';
 import {randomBytes,createHash} from 'node:crypto';
@@ -11,7 +10,7 @@ import {Pool} from './pool.js';
 import {boundedKey,proxy} from './proxy.js';
 import {createBootstrap,allowedBootstrap} from './bootstrap.js';
 
-export type Config={origin:string;upstream:string;clientId:string;clientSecret:string;oauthRedirect?:string;secure:boolean;trustedProxy?:string[];loginLimit?:number};
+export type Config={origin:string;upstream:string;clientId:string;clientSecret:string;oauthRedirect?:string;secure:boolean;trustedProxy?:string[]};
 const poolSchema=z.string().max(64).transform((v,ctx)=>{try{return normalizePool(v);}catch{ctx.addIssue({code:'custom',message:'Invalid pool tag'});return z.NEVER;}}).nullable();
 const poolBody=z.object({pool:poolSchema}).strict();
 const keySchema=z.object({name:z.string().trim().min(1).max(100),allowance:z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable().default(null),inputCap:z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable().default(null),outputCap:z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable().default(null),period:z.enum(['never','5h','weekly']).default('never'),expires:z.number().int().min(1).max(8640000000000000).nullable().default(null),pool:poolSchema.default(null)}).strict();
@@ -22,9 +21,7 @@ export function createApp(store:Store,config:Config){
  app.use((_req,res,next)=>{res.setHeader('Cache-Control','no-store');next();});
  const json=express.json({limit:'32kb'});
  function sameOrigin(req:Request,res:Response,next:NextFunction){const origin=req.headers.origin;if(origin&&origin!==config.origin){res.status(403).json({error:{message:'Origin rejected'}});return;}if(req.headers['sec-fetch-site']==='cross-site'){res.status(403).json({error:{message:'Cross-site request rejected'}});return;}next();}
- const handshakeLimit=rateLimit({windowMs:60_000,limit:config.loginLimit??30,standardHeaders:'draft-8',legacyHeaders:false});
- const globalHandshake=rateLimit({windowMs:60_000,limit:1000,keyGenerator:()=> 'all',standardHeaders:false,legacyHeaders:false});
- app.use('/auth',sameOrigin,handshakeLimit,globalHandshake);
+ app.use('/auth',sameOrigin);
  app.post('/auth/challenge',json,(req,res)=>{
   const p=z.object({keyId:z.string().regex(/^[a-f0-9]{16}$/)}).strict().parse(req.body);
   res.json(store.challenge(p.keyId));

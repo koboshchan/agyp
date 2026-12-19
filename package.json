@@ -22,7 +22,6 @@
     "cookie": "^1.0.2",
     "eventsource-parser": "^3.0.6",
     "express": "^5.2.1",
-    "express-rate-limit": "^8.2.1",
     "google-auth-library": "^10.5.0",
     "helmet": "^8.1.0",
     "lossless-json": "4.3.4",

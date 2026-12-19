@@ -9,7 +9,7 @@ import {Store} from '../server/store.js';
 import {Pool} from '../server/pool.js';
 import {createBootstrap} from '../server/bootstrap.js';
 
-test('bootstrap deadlines release all eight slots during shared hung OAuth refresh',async t=>{
+test('bootstrap has no concurrency or per-key request throttle and deadlines clean up',async t=>{
  const dir=mkdtempSync(join(tmpdir(),'agyp-bootstrap-deadline-')),store=new Store(dir);
  const pool=new Pool(store,'http://127.0.0.1:1','',''),bootstrap=createBootstrap(store,pool);
  const key=store.createKey({name:'deadline-review'}).key;
@@ -22,18 +22,15 @@ test('bootstrap deadlines release all eight slots during shared hung OAuth refre
  const invoke=(res=response())=>bootstrap(req,res,key).then(()=>undefined,(e:Error&{status?:number})=>e);
  t.mock.timers.enable({apis:['setTimeout']});
  try{
-  const responses=Array.from({length:8},response),first=responses.map(invoke);
-  assert.equal(accessCalls,8);
-  assert.equal((await invoke())?.status,429);
+  const responses=Array.from({length:32},response),first=responses.map(invoke);
+  assert.equal(accessCalls,32);
   t.mock.timers.tick(14999);await Promise.resolve();
-  assert.equal((await invoke())?.status,429);
   t.mock.timers.tick(1);
   for(const err of await Promise.all(first))assert.match(err?.message??'',/Eligibility request canceled/);
   for(const res of responses)assert.equal(res.listenerCount('close'),0);
-  // Every slot must be reusable even though the shared refresh remains unresolved.
-  const secondResponses=Array.from({length:8},response),second=secondResponses.map(invoke);
-  assert.equal(accessCalls,16);
-  assert.equal((await invoke())?.status,429);
+  // A second burst is accepted while the shared refresh remains unresolved.
+  const secondResponses=Array.from({length:32},response),second=secondResponses.map(invoke);
+  assert.equal(accessCalls,64);
   // Disconnects must release the same slots without waiting another deadline.
   secondResponses.forEach(res=>res.emit('close'));
   for(const err of await Promise.all(second))assert.match(err?.message??'',/Eligibility request canceled/);

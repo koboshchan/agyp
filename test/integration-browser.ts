@@ -25,7 +25,7 @@ for(let i=0;i<8;i++)store.putAccount({id:'table-'+i,email:['user4@example.com','
 // Reserve a random port before building Config, so origin matches the actual listener.
 const reservation=createServer();const port=await listen(reservation);await close(reservation);
 const origin=`http://127.0.0.1:${port}`;
-const {app,pool}=createApp(store,{origin,secure:false,upstream:origin,clientId:'integration',clientSecret:'integration',loginLimit:1000});
+const {app,pool}=createApp(store,{origin,secure:false,upstream:origin,clientId:'integration',clientSecret:'integration'});
 pool.active={argon:'table-3',unknown:'table-0'};
 const server=createServer(app);
 let browser:Awaited<ReturnType<typeof chromium.launch>>|undefined;
